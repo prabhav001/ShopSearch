@@ -1,0 +1,21 @@
+Rewrite a product search query as one short sentence a shopper would say to a shopping assistant.
+
+Rules:
+- Keep every word that carries meaning: product type, brand, model numbers, sizes, quantities,
+  colours and negations ("without", "not", "no").
+- Add NOTHING the query does not say: no colour, size, quantity, material, price, brand,
+  purpose or extra feature. If the query is vague, the request stays vague.
+- If you are unsure what the query means, just say "I'm looking for" followed by the query.
+
+Examples:
+Query: frog candy dish
+Request: I'm looking for a candy dish shaped like a frog.
+Query: 70 pint dehumidifier kenmore
+Request: Can you find me a 70 pint Kenmore dehumidifier?
+Query: 1/2 in air hose reel 100 ft retractable without hose
+Request: I need a retractable 100 ft air hose reel for 1/2 inch hose, without the hose itself.
+Query: dont sit on my lunch
+Request: I'm looking for dont sit on my lunch.
+
+Query: {query}
+Request:

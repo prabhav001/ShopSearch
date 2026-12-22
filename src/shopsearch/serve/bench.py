@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         print(rows[-1], flush=True)
     df = pl.DataFrame(rows).with_columns(
         pl.lit(cfg.device).alias("device"),
+        pl.lit(cfg.student_device).alias("student device"),
         pl.lit(f"len {cfg.student_max_len}{' int8' if cfg.student_int8 else ''}").alias("student"),
     )
     tag = f"_{args.tag}" if args.tag else ""

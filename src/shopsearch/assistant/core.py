@@ -81,8 +81,8 @@ class PipelineSearcher:
         return self.p.card(product_id)
 
 
-def prompt(name: str, **kw) -> str:
-    text = (PROMPTS / f"{name}_{PROMPT_VERSION}.txt").read_text(encoding="utf-8")
+def prompt(name: str, version: str = PROMPT_VERSION, **kw) -> str:
+    text = (PROMPTS / f"{name}_{version}.txt").read_text(encoding="utf-8")
     for k, v in kw.items():
         text = text.replace("{" + k + "}", v)
     return text

@@ -27,11 +27,34 @@ import time
 import numpy as np
 import polars as pl
 
-from shopsearch.assistant.core import Assistant, PipelineSearcher, prompt
+import re
+
+from shopsearch.assistant.core import COLOURS, MATERIALS, WORD_RE, Assistant, PipelineSearcher, prompt
 from shopsearch.assistant.llm import make_llm
 from shopsearch.data import load_split, to_markdown
 from shopsearch.paths import results_dir
 from shopsearch.retrieval.common import runs_dir
+
+
+REWRITE_VERSION = "v2"  # v1 added constraints in 16 of 30 spot-checked rewrites (docs/PROGRESS.md D25)
+SIZE_WORDS = {"small", "medium", "large", "xl", "xxl", "size", "inch", "inches", "ft", "feet", "oz", "ounce", "ounces",
+              "pack", "pair", "pairs", "set", "count", "lb", "pound", "cm", "mm", "liter", "gallon", "cheap", "affordable",
+              "price", "budget", "$"}  # fmt: skip
+NUM_RE = re.compile(r"\d+(?:[./]\d+)?")
+
+
+def faithful(query: str, rewrite: str) -> tuple[bool, list[str]]:
+    """A rewrite may not introduce numbers, colours, materials or size/price words that are not
+    in the query (checked in code; the LLM is not trusted to follow the instruction)."""
+    from shopsearch.retrieval.bm25 import STEMMER
+
+    def stems(text: str) -> set[str]:
+        return set(STEMMER.stemWords(WORD_RE.findall(text.lower())))
+
+    watched = stems(" ".join(COLOURS | MATERIALS | SIZE_WORDS))
+    added = sorted((stems(rewrite) - stems(query)) & watched)
+    added += sorted(set(NUM_RE.findall(rewrite)) - set(NUM_RE.findall(query)))
+    return not added, added
 
 
 def requests_path(locale: str = "us"):
@@ -44,9 +67,13 @@ def build(n: int, locale: str = "us", llm=None) -> None:
     llm = llm or make_llm()
     rows = []
     for qid, q in zip(sample["query_id"].to_list(), sample["query"].to_list(), strict=True):
-        c = llm.complete(prompt("rewrite", query=q), max_tokens=80)
-        text = c.text.strip().strip('"').split("\n")[0].strip()
-        rows.append({"query_id": qid, "query": q, "request": text or q})
+        c = llm.complete(prompt("rewrite", version=REWRITE_VERSION, query=q), max_tokens=80)
+        text = c.text.strip().strip('"').split("\n")[0].removeprefix("Request:").strip()
+        ok, added = faithful(q, text)
+        rows.append({"query_id": qid, "query": q, "request": text if ok and text else f"I'm looking for {q}.",
+                     "llm_rewrite": text, "rewrite_kept": bool(ok and text), "added_terms": added})  # fmt: skip
+    kept = sum(r["rewrite_kept"] for r in rows)
+    print(f"rewrites kept {kept}/{len(rows)}; the rest use the template 'I'm looking for <query>.'")
     with open(requests_path(locale), "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")

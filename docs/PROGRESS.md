@@ -10,15 +10,15 @@ Guide* (claude.ai doc, 2026-12-07). Numbers here are validation numbers unless m
 |---|---|---|
 | 1 | Data pipeline, splits, metrics, CIs, sanity baselines | done (2026-12-08), reproduced on the GPU PC 2026-12-22 |
 | 2a | Retrieval baselines: BM25, off-the-shelf bi-encoder, hybrid (RRF) | done 2026-12-22 |
-| 2b | Fine-tuned bi-encoder with hard negatives (3 seeds) | next |
-| 2c | FAISS exact vs approximate index | |
-| 3a | LambdaMART with hand-built features | |
-| 3b | Cross-encoder teacher | |
-| 3c | Distilled multi-task student (+ LambdaMART stack) | |
-| 4 | FastAPI service, per-stage latency budget, load test | |
-| 5 | Simulated A/B test, power analysis, team-draft interleaving | |
-| 6 | Grounded shopping assistant + evaluation on human labels | |
-| 7 | Final evaluation on test, breakdowns, failure cases, README | |
+| 2b | Fine-tuned bi-encoder with hard negatives | done (chosen recipe); ablation variants and extra seeds queued last on the GPU |
+| 2c | FAISS exact vs approximate index | done |
+| 3a | LambdaMART with hand-built features (cross-fitted) | done |
+| 3b | Cross-encoder teacher | done |
+| 3c | Distilled multi-task student, cascade, stack | done |
+| 4 | FastAPI service, per-stage latency budget, load test | done |
+| 5 | Simulated A/B test, power analysis, team-draft interleaving | done (test) |
+| 6 | Grounded shopping assistant + evaluation on human labels | running (200 requests) |
+| 7 | Final evaluation on test, breakdowns, failure cases, README | done |
 
 ## Machine
 
@@ -233,6 +233,28 @@ Each entry: what was decided, why, and what would change the decision.
   0.4074 / 0.4071 / 0.4058, so 20 is the smallest K at the plateau. A student on 100
   candidates on CPU (~1 s) cannot meet any sensible budget.
 
+- **D24 Served configuration: cascade with the student on the GPU; LambdaMART alone on a
+  CPU-only host.** Why, measured (one query at a time, 200 val queries): with the student on
+  the GPU, total p95 is 68 ms (ranker 19 ms) for the cascade, 66 ms for the student on all 100
+  and 79 ms for the stack, all inside the 150 ms budget; on CPU the cascade is 311 ms p95
+  (K = 20) or 214 ms (K = 10) and only LambdaMART fits (55 ms). 16 intra-op threads were
+  slower than 8 (the CPU is shared). Among the in-budget options the cascade was chosen over
+  the stack although the stack's mean is higher (val funnel 0.4186 vs 0.4119), because the
+  stack's three seeds spread 0.4135-0.4271 (early stopping on only 282 queries chose 7, 305
+  and 33 trees) while the cascade's spread 0.4108-0.4131; the stack is reported as a variant.
+- **D25 Assistant evaluation requests: rewrite prompt v2 plus a code filter.** Why: my spot
+  check of 30 v1 rewrites (Qwen2.5-1.5B) found 16 that added constraints the query never had
+  ("in black size 8", "fits my 10-inch plate") or changed its meaning, which would grade the
+  assistant against labels for a different request. v2 adds rules and four examples; a filter
+  rejects any rewrite that adds a number, colour, material or size/price word (stemmed) and
+  falls back to "I'm looking for <query>." Result: 192 of 200 kept; spot check of 30: 25
+  faithful, 5 still invent a product type or a title (e.g. "tunisian 10mm" -> embroidery
+  thread), which a vocabulary filter cannot see. Spot checks were done by Claude (the AI
+  building the project), not by a human.
+- **D26 Test was scored once,** after D13-D24 were fixed on val (`shopsearch.evaluate_final`,
+  2026-12-22 23:3x). The report was regenerated afterwards only to add rows already defined
+  on val (cascade) and fix labels; no model or setting changed after seeing test numbers.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
@@ -309,6 +331,21 @@ needs 10,050 users per arm (simulated power 0.79 at that n), team-draft interlea
 users in total (power 0.79): 2.5x fewer. The final comparison (LambdaMART vs student) is in
 Step 7.
 
+## Final results (test, 8,956 queries; full tables in results/step7_final_us.md)
+
+| System | Recall@100 E | nDCG@10 funnel | nDCG Task 1 | p95 |
+|---|---|---|---|---|
+| BM25, no re-ranking | 0.5814 | 0.3189 | - | - |
+| Hybrid (BM25 + fine-tuned), no re-ranking | 0.6876 | 0.3749 | 0.8395 | 40 ms CPU |
+| + LambdaMART (cross-fitted) | 0.6876 | 0.4024 | 0.8626 | 55 ms CPU |
+| + student on all 100 | 0.6876 | 0.4030 | 0.8737 | 66 ms (GPU student) |
+| + cascade, student on LambdaMART's top 20 (served) | 0.6876 | 0.4113 | 0.8689 | 68 ms (GPU student) |
+| + stack (student score as a LambdaMART feature) | 0.6876 | 0.4184 | 0.8734 | 79 ms (GPU student) |
+| Teacher on all 100 (offline) | 0.6876 | 0.4076 | 0.8767 | - |
+
+Test agrees with val on every ordering. Simulated A/B (LambdaMART vs cascade): 117,562 users
+for 80% power on clicks@3 (+2.0%), team-draft interleaving 45,228 (2.6x fewer).
+
 ## Work log
 
 - 2026-12-22: Rebuilt `data/processed/us` on the GPU PC; `results/step1_*.md` came out
@@ -325,5 +362,10 @@ Step 7.
   replaced (D16).
 - 2026-12-22: Step 6 code: `shopsearch.assistant` (LLM clients, plan/search/answer/check,
   versioned prompts) and 25 plumbing tests with a mocked LLM and a fake searcher.
+- 2026-12-22 21:01-22:43: teacher trained (28 min) and scored; 3 students (15-17 min each).
+- 2026-12-22 22:43-23:18: cross-fitting (2 fold bi-encoders); cross-fitted LambdaMART (D20)
+  and stack; latency benchmarks (D22-D24); test runs, features and scores; final report once
+  (D26); A/B on test; failure analysis (results/step7_failures_us.md).
+- 2026-12-22 23:47: assistant requests v1 rejected after spot check (D25); v2 built; run.
 - 2026-12-22: Steps 4-5 code written (pipeline, FastAPI app, A/B + interleaving simulator) and
   unit-tested; FAISS comparison running on the fine-tuned embeddings.

@@ -1,4 +1,4 @@
-| ranker | queries | encode p50 | encode p95 | bm25 p50 | bm25 p95 | ann p50 | ann p95 | fusion p50 | fusion p95 | features p50 | features p95 | rank p50 | rank p95 | total p50 | total p95 | device | student |
+| ranker | queries | encode p50 | encode p95 | bm25 p50 | bm25 p95 | ann p50 | ann p95 | fusion p50 | fusion p95 | features p50 | features p95 | rank p50 | rank p95 | total p50 | total p95 | device (student on cuda) | student |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lgbm | 200 | 11.33 | 17.24 | 13.00 | 19.05 | 1.12 | 1.73 | 3.66 | 4.27 | 11.43 | 16.35 | 0.49 | 0.62 | 41.15 | 55.43 | cpu | len 128 |
 | cascade | 200 | 11.17 | 15.22 | 13.09 | 18.15 | 1.10 | 1.86 | 3.72 | 4.31 | 11.48 | 15.32 | 16.90 | 18.95 | 57.47 | 67.99 | cpu | len 128 |
