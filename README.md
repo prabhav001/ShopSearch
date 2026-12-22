@@ -141,7 +141,50 @@ traffic, so the 2.6x is a conservative figure.
 
 ### Step 6: grounded shopping assistant ([results/step6_assistant_us.md](results/step6_assistant_us.md))
 
-STEP6_PLACEHOLDER
+The assistant plans 1-3 queries (JSON, schema-validated; planned queries that add a constraint
+word are dropped in code), runs each through the full search pipeline, shows the LLM the top 10
+product cards *numbered* 1-10, and requires a card number after every recommendation; code maps
+numbers to product ids, then checks that every citation is a shown card and that every colour,
+material or brand stated in a sentence appears in a card that sentence cites. Failure ->
+regenerate once with the problems listed -> plain result list. Prompts are versioned files
+(`src/shopsearch/assistant/prompts/`), every request writes a trace, and 25 tests run the
+plumbing with a mocked LLM.
+
+Evaluated on 200 ESCI test queries rewritten as conversational requests (rewrites filtered in
+code for added constraints; 192 kept, 8 replaced by a template), graded with the human labels.
+Model: local Qwen2.5-1.5B-Instruct (no API key on this machine; the shared GPU had room for
+nothing larger). `SHOPSEARCH_LLM=claude` switches to Claude.
+
+| Metric | Result |
+|---|---|
+| Citation validity (cited ids that are shown cards) | 99.0% first attempt, **100%** final |
+| Recommendation precision (cited products labelled E) | 36.9% (76.2% of the cited products that are judged) |
+| Unsupported colour / material / brand (checker) | 2.5% first attempt, **0%** final |
+| Unsupported claims of any kind, 50 answers read in full | **24%** of answers (none of them colour / brand) |
+| Correct abstention (no E product shown -> said so) | 50.9% |
+| Abstained although an E product was shown | 64.3% |
+| Outcome | 91.5% fine first time, 5.5% fixed by one regeneration, 3.0% fell back to a plain list |
+| Latency per request (p50 / p95) | 2.5 s / 12.8 s (plan 0.6 s, search 0.2 s, answer 1.6 s p50); cost $0 (local) |
+
+Honest reading: the code checks make citations and the checked attribute types reliable, but
+not free-text claims (hand check: [results/step6_handcheck_us.md](results/step6_handcheck_us.md)),
+and the 1.5B model abstains far too often. A larger model is the first fix; the measurement
+harness does not change.
+
+Three traces (from `runs/us/assistant_traces_test.jsonl`):
+
+1. **Good answer.** Request "I'm looking for a Nike headband with cooling technology." -> plan
+   `["Nike cooling headband"]` -> answer: *Nike Narrow Cooling Headband [B075ZYS3YL] - Engineered
+   fabric cools when wet to help regulate body temperature, woven texture helps sustain cooling
+   effect.* Checks pass; the product is labelled E for the original query; 3.0 s.
+2. **Caught unsupported claim.** Request "I'm looking for 100% success without going to
+   college." First answer credited three books to the brand "Createspace Independent Publishing
+   Platform", which none of their cards names: the checker flags the brand for all three; the
+   regenerated answer recommends *Success Without College: Why Your Child May Not Have to Go to
+   College Right Now [B000FC1KK2]*, labelled E. (Its added "financial independence" claim is one
+   of the free-text slips the hand check found.)
+3. **Correct abstention.** Request "I'm looking for film suitable for lighting purposes." None of
+   the 10 cards is labelled E for "film for lights"; the answer: *I couldn't find a good match.*
 
 ### Step 7: final evaluation ([results/step7_final_us.md](results/step7_final_us.md))
 
@@ -230,4 +273,7 @@ docs/PROGRESS.md                  plan, decision log (D1-D26) and work log
 * Applied ML / data science: Designed a simulated A/B test with a position-based click model
   and power analysis (117K users to detect a 2% lift); team-draft interleaving detected the
   same ranking gain with 2.6x fewer users.
-* GenAI: ASSISTANT_BULLET
+* GenAI: Added a grounded shopping assistant with code-level citation and attribute checks:
+  100% of citations valid and 0% unsupported colour / material / brand claims after one
+  regeneration; a hand check of 50 answers found free-text slips in 24%, which the README
+  reports with the fixes.
