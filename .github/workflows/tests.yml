@@ -1,0 +1,21 @@
+name: tests
+# Unit tests, including the assistant's 20 fixed requests with a mocked LLM. They need no data,
+# no GPU and no model downloads, so CI installs only the light dependencies.
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install light dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "polars>=2.2" "numpy>=2.0" "scipy>=1.13" "bm25s>=0.3.17" "PyStemmer>=3.2" "pydantic>=2" "pytest>=8" "scikit-learn>=1.5" "ruff>=0.6"
+          pip install -e . --no-deps
+      - name: Lint
+        run: ruff check src tests
+      - name: Tests
+        run: python -m pytest
