@@ -220,6 +220,19 @@ Each entry: what was decided, why, and what would change the decision.
   the phase ends; killing them only lost work. Jobs also cap their own GPU memory
   (`SHOPSEARCH_GPU_FRACTION` = 0.18) and use gradient checkpointing (teacher peak 2.05 GB).
 
+- **D22 Dynamic INT8 quantization of the student on CPU: rejected.** Measured (200 val queries,
+  8 threads, 100 candidates): ranker stage p50 951 ms fp32 vs 1,005 ms INT8 at 128 tokens, so
+  no speed-up on this CPU (PyTorch's dynamic-quantized Linear layers bring no gain here).
+  Shorter product text does help: 438 ms at 64 tokens.
+- **D23 Served ranker = cascade: LambdaMART re-ranks all 100 candidates (0.4 ms), then the
+  student re-orders LambdaMART's top 20.** Why, measured on val (3 seeds): the cascade scores
+  *higher* than the student on all 100 (funnel nDCG@10 0.4073 vs 0.4058; +0.0092
+  [0.0032, 0.0152] over LambdaMART vs +0.0077 [0.0001, 0.0154]) at one fifth of the
+  cross-encoder cost: LambdaMART's top 20 holds what the student needs, and the student no
+  longer over-rates deep candidates. K = 10 / 20 / 30 / 50 / 100 gave 0.4041 / 0.4073 /
+  0.4074 / 0.4071 / 0.4058, so 20 is the smallest K at the plateau. A student on 100
+  candidates on CPU (~1 s) cannot meet any sensible budget.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
@@ -275,6 +288,18 @@ Step 2c, FAISS indexes for the fine-tuned embeddings (CPU, batch size 1, 8 threa
 
 (Full table incl. IVF-PQ and efSearch 128: `indexes/us/<name>/index_comparison.md`, copied to
 `results/step2_retrieval_us.md` at the end of Step 2.)
+
+Step 3c, distilled student (MiniLM-L6, two heads, 3 seeds, 15-17 min each, val):
+
+| Ranker | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 |
+|---|---|---|---|
+| Student, kd head | 0.4058 [0.3927, 0.4188] | 0.8706 [0.8645, 0.8765] | 0.7826 [0.7742, 0.7909] |
+| Student, cls head | 0.4054 [0.3923, 0.4185] | 0.8707 [0.8647, 0.8766] | 0.7825 [0.7741, 0.7909] |
+| Cascade: LambdaMART top 20 re-ordered by the student (kd) | 0.4073 [0.3942, 0.4206] | - | - |
+
+Student (kd) vs LambdaMART: funnel +0.0077 [0.0001, 0.0154] p = 0.046; Task 1 +0.0101
+[0.0057, 0.0147] p = 0.0001. It keeps 55% (funnel) and 73% (Task 1) of the teacher's gain
+over LambdaMART, at 22M parameters vs 110M. Seed intervals are narrow (funnel 0.4035-0.4082).
 
 Step 4 (first check, LambdaMART ranker, CPU, 100 sequential queries): p50 42.7 ms, p95 46.4 ms
 end to end (encode 12.7, BM25 17.0, ANN 1.0, fusion 4.5, features 14.5, rank 0.4 ms p95).

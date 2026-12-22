@@ -44,6 +44,12 @@ for step in "$@"; do
       : > "logs/enc_${v}_s${seed}.log"
       run_watched "logs/enc_${v}_s${seed}.log" python -m shopsearch.retrieval.dense --model "models/biencoder_${v}_s${seed}" --name "dense_ft_${v}_s${seed}" --splits ${SPLITS:-val} \
         && python -m shopsearch.retrieval.fusion --runs bm25 "dense_ft_${v}_s${seed}" --name "hybrid_ft_${v}_s${seed}" --splits ${SPLITS:-val} >> "logs/enc_${v}_s${seed}.log" 2>&1 ;;
+    crossfit) : > logs/crossfit.log; run_watched logs/crossfit.log bash scripts/crossfit.sh ;;
+    teacher_score_test) : > logs/teacher_score_test.log; run_watched logs/teacher_score_test.log python -m shopsearch.ranking.teacher score --splits test ;;
+    student_score_test) : > logs/student_score_test.log; run_watched logs/student_score_test.log python -m shopsearch.ranking.student score --seeds 0 1 2 --splits test ;;
+    assistant_build) : > logs/assistant_build.log; run_watched logs/assistant_build.log python -m shopsearch.assistant.evaluate build --n 200 ;;
+    assistant_run) : > logs/assistant_run.log; run_watched logs/assistant_run.log python -m shopsearch.assistant.evaluate run ;;
+    seeds_judged_i) for s in 1 2; do SEED=$s bash "$0" screen_judged_i; done ;;
     *) log "unknown step $step"; continue ;;
   esac
   log "end $step exit=$?"

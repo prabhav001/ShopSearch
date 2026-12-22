@@ -7,7 +7,9 @@ used by the FastAPI service, the load test, the assistant and offline checks, so
 identical code.
 
 Rankers: ``lgbm`` (LambdaMART on the hand-built features), ``student`` (distilled cross-encoder,
-expected gain of its kd head) and ``stack`` (LambdaMART with the student score as a feature).
+expected gain of its kd head, on all 100 candidates), ``cascade`` (LambdaMART on 100, then the
+student re-orders LambdaMART's top ``cascade_k``; the default, see docs/PROGRESS.md D23) and
+``stack`` (LambdaMART with the student score as a feature).
 """
 
 from __future__ import annotations
@@ -35,16 +37,19 @@ STAGES = ("encode", "bm25", "ann", "fusion", "features", "rank")
 @dataclass
 class Config:
     locale: str = "us"
-    dense: str = os.environ.get("SHOPSEARCH_DENSE", "dense_ft")
-    index: str = os.environ.get("SHOPSEARCH_INDEX", "hnsw32.faiss")
+    dense: str = os.environ.get("SHOPSEARCH_DENSE", "dense_ft_judged_i_s0")
+    index: str = os.environ.get("SHOPSEARCH_INDEX", "hnsw32.faiss")  # efSearch set below (D15)
     ef_search: int = int(os.environ.get("SHOPSEARCH_EF", "256"))
-    ranker: str = os.environ.get("SHOPSEARCH_RANKER", "student")
-    lgbm: str = os.environ.get("SHOPSEARCH_LGBM", "lgbm_judged/seed0.txt")
-    stack: str = os.environ.get("SHOPSEARCH_STACK", "lgbm_stack/seed0.txt")
+    ranker: str = os.environ.get("SHOPSEARCH_RANKER", "cascade")
+    cascade_k: int = int(os.environ.get("SHOPSEARCH_CASCADE_K", "20"))
+    lgbm: str = os.environ.get("SHOPSEARCH_LGBM", "lgbm_judged_cf/seed0.txt")
+    stack: str = os.environ.get("SHOPSEARCH_STACK", "lgbm_stack_cf/seed0.txt")
     student: str = os.environ.get("SHOPSEARCH_STUDENT", "student_s0")
     student_max_len: int = int(os.environ.get("SHOPSEARCH_STUDENT_LEN", "128"))
     student_int8: bool = os.environ.get("SHOPSEARCH_STUDENT_INT8", "0") == "1"
     device: str = os.environ.get("SHOPSEARCH_DEVICE", "cpu")
+    # The student alone may run on the GPU while retrieval and features stay on the CPU (D24).
+    student_device: str = os.environ.get("SHOPSEARCH_STUDENT_DEVICE", os.environ.get("SHOPSEARCH_DEVICE", "cpu"))
     threads: int = int(os.environ.get("SHOPSEARCH_THREADS", "8"))
 
 
@@ -88,14 +93,14 @@ class Pipeline:
         if (models_dir() / cfg.student / "model.pt").exists():
             from shopsearch.ranking.crossenc import PairModel, load_tokenizer
 
-            self.student, smeta = PairModel.load(models_dir() / cfg.student, device=cfg.device)
-            if cfg.student_int8 and cfg.device == "cpu":
+            self.student, smeta = PairModel.load(models_dir() / cfg.student, device=cfg.student_device)
+            if cfg.student_int8 and cfg.student_device == "cpu":
                 self.student = torch.ao.quantization.quantize_dynamic(self.student, {torch.nn.Linear}, dtype=torch.qint8)
             self.student_tok = load_tokenizer(smeta["base"])
             self.texts = cards["text"].to_list()
         if cfg.ranker in ("lgbm", "stack") and cfg.ranker not in self.boosters:
             raise FileNotFoundError(f"ranker {cfg.ranker} not found")
-        if cfg.ranker in ("student", "stack") and self.student is None:
+        if cfg.ranker in ("student", "stack", "cascade") and self.student is None:
             raise FileNotFoundError("student model not found")
         self.n_requests = 0
         return self
@@ -103,9 +108,9 @@ class Pipeline:
     def _student_scores(self, query: str, rows: np.ndarray) -> np.ndarray:
         from shopsearch.ranking.crossenc import expected_gain, tokenize
 
-        enc = tokenize(self.student_tok, [query] * len(rows), [self.texts[r] or "" for r in rows], self.cfg.student_max_len, self.cfg.device)
+        enc = tokenize(self.student_tok, [query] * len(rows), [self.texts[r] or "" for r in rows], self.cfg.student_max_len, self.cfg.student_device)
         with torch.inference_mode():
-            if self.cfg.device == "cuda":
+            if self.cfg.student_device == "cuda":
                 with torch.autocast("cuda", dtype=torch.bfloat16):
                     out = self.student(**enc)
             else:
@@ -124,8 +129,10 @@ class Pipeline:
         _, a_idx = self.index.search(q, DEPTH)
         t["ann"] = time.perf_counter()
         b_rows, a_rows = b_idx[0][b_idx[0] >= 0], a_idx[0][a_idx[0] >= 0]
-        bm = pl.DataFrame({"query_id": 0, "product_id": self.product_ids[b_rows], "rank": np.arange(1, len(b_rows) + 1)})
-        de = pl.DataFrame({"query_id": 0, "product_id": self.product_ids[a_rows], "rank": np.arange(1, len(a_rows) + 1)})
+        schema = {"query_id": pl.Int64, "product_id": pl.String, "rank": pl.Int32}
+        # Explicit schema: a query with no BM25 match must still give a typed (empty) list.
+        bm = pl.DataFrame({"query_id": np.zeros(len(b_rows), dtype=np.int64), "product_id": self.product_ids[b_rows].tolist(), "rank": np.arange(1, len(b_rows) + 1, dtype=np.int32)}, schema=schema)
+        de = pl.DataFrame({"query_id": np.zeros(len(a_rows), dtype=np.int64), "product_id": self.product_ids[a_rows].tolist(), "rank": np.arange(1, len(a_rows) + 1, dtype=np.int32)}, schema=schema)
         cands = fuse_lists(bm, de, n=N_CANDIDATES)
         t["fusion"] = time.perf_counter()
         pids = cands["product_id"].to_list()
@@ -135,13 +142,19 @@ class Pipeline:
         ranks = cands.select("rank_bm25", "rank_dense", "rank_rrf").to_numpy()
         rows = np.fromiter((self.features.pid_to_row[p] for p in pids), dtype=np.int64, count=len(pids))
         x = None
-        if ranker in ("lgbm", "stack"):
+        if ranker in ("lgbm", "stack", "cascade"):
             x = self.features.for_query(query, q[0], pids, ranks)
         t["features"] = time.perf_counter()
         if ranker == "lgbm":
             scores = self.boosters["lgbm"].predict(x)
         elif ranker == "student":
             scores = self._student_scores(query, rows)
+        elif ranker == "cascade":
+            lg = self.boosters["lgbm"].predict(x)
+            top = np.argsort(-lg, kind="stable")[: self.cfg.cascade_k]
+            # Below the top k: LambdaMART order, shifted under every re-ranked product.
+            scores = lg - lg.max() - 2.0
+            scores[top] = self._student_scores(query, rows[top])  # expected gain, in [0, 1]
         elif ranker == "stack":
             s = self._student_scores(query, rows)
             scores = self.boosters["stack"].predict(np.column_stack([x, s]))

@@ -5,34 +5,60 @@ Funnel: nDCG@10 of the re-ranked top 100, unjudged = 0 (lower bound). Task 1: ea
 | ranker | seeds | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 | nDCG@10 funnel seed interval | nDCG Task 1 seed interval | nDCG@10 Task 1 seed interval |
 |---|---|---|---|---|---|---|---|
 | Retrieval order (hybrid RRF) | 1 | 0.3744 [0.3616, 0.3871] | 0.8364 [0.8297, 0.8427] | 0.7210 [0.7118, 0.7300] | None | None | None |
-| LambdaMART (judged rows) | 3 | 0.3981 [0.3850, 0.4112] | 0.8605 [0.8543, 0.8665] | 0.7631 [0.7548, 0.7714] | 0.3981 [0.3960, 0.4003] | 0.8605 [0.8604, 0.8605] | 0.7631 [0.7620, 0.7643] |
+| LambdaMART, in-sample dense features - replaced, D20 | 3 | 0.3981 [0.3850, 0.4112] | 0.8605 [0.8543, 0.8665] | 0.7631 [0.7548, 0.7714] | 0.3981 [0.3960, 0.4003] | 0.8605 [0.8604, 0.8605] | 0.7631 [0.7620, 0.7643] |
+| LambdaMART (cross-fitted dense features) | 3 | 0.4054 [0.3920, 0.4186] | 0.8594 [0.8532, 0.8655] | 0.7622 [0.7538, 0.7706] | 0.4054 [0.4030, 0.4078] | 0.8594 [0.8582, 0.8605] | 0.7622 [0.7609, 0.7635] |
 | LambdaMART (judged + unjudged as I) - rejected, D13 | 1 | 0.4298 [0.4164, 0.4429] | 0.8188 [0.8120, 0.8253] | 0.6848 [0.6756, 0.6938] | None | None | None |
 | Cross-encoder teacher (ELECTRA-base) | 1 | 0.4122 [0.3988, 0.4256] | 0.8744 [0.8683, 0.8804] | 0.7896 [0.7811, 0.7979] | None | None | None |
+| Distilled student, kd head | 3 | 0.4058 [0.3927, 0.4188] | 0.8706 [0.8645, 0.8765] | 0.7826 [0.7742, 0.7909] | 0.4058 [0.4035, 0.4082] | 0.8706 [0.8694, 0.8717] | 0.7826 [0.7806, 0.7847] |
+| Distilled student, cls head | 3 | 0.4054 [0.3923, 0.4185] | 0.8707 [0.8647, 0.8766] | 0.7825 [0.7741, 0.7909] | 0.4054 [0.4033, 0.4076] | 0.8707 [0.8681, 0.8733] | 0.7825 [0.7786, 0.7865] |
+| Cascade: LambdaMART, student on its top 20 (served) | 3 | 0.4119 [0.3988, 0.4250] | 0.8663 [0.8602, 0.8724] | 0.7711 [0.7626, 0.7795] | 0.4119 [0.4108, 0.4131] | 0.8663 [0.8648, 0.8679] | 0.7711 [0.7703, 0.7719] |
+| LambdaMART + student score (stack) | 3 | 0.4186 [0.4055, 0.4317] | 0.8702 [0.8643, 0.8759] | 0.7813 [0.7731, 0.7893] | 0.4186 [0.4001, 0.4371] | 0.8702 [0.8646, 0.8758] | 0.7813 [0.7743, 0.7882] |
 
 Against LambdaMART on the same queries:
 
 | ranker | metric | minus LambdaMART [95% CI] | p |
 |---|---|---|---|
-| Retrieval order (hybrid RRF) | nDCG@10 funnel | -0.0237 [-0.0308, -0.0167] | 0.0001 |
-| Retrieval order (hybrid RRF) | nDCG Task 1 | -0.0241 [-0.0281, -0.0201] | 0.0001 |
-| LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG@10 funnel | 0.0317 [0.0268, 0.0366] | 0.0001 |
-| LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG Task 1 | -0.0417 [-0.0467, -0.0367] | 0.0001 |
-| Cross-encoder teacher (ELECTRA-base) | nDCG@10 funnel | 0.0141 [0.0061, 0.0222] | 0.0004 |
-| Cross-encoder teacher (ELECTRA-base) | nDCG Task 1 | 0.0139 [0.0094, 0.0185] | 0.0001 |
+| Retrieval order (hybrid RRF) | nDCG@10 funnel | -0.0310 [-0.0380, -0.0242] | 0.0001 |
+| Retrieval order (hybrid RRF) | nDCG Task 1 | -0.0230 [-0.0270, -0.0191] | 0.0001 |
+| LambdaMART, in-sample dense features - replaced, D20 | nDCG@10 funnel | -0.0073 [-0.0099, -0.0047] | 0.0001 |
+| LambdaMART, in-sample dense features - replaced, D20 | nDCG Task 1 | 0.0011 [-0.0003, 0.0025] | 0.1296 |
+| LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG@10 funnel | 0.0244 [0.0200, 0.0287] | 0.0001 |
+| LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG Task 1 | -0.0406 [-0.0456, -0.0355] | 0.0001 |
+| Cross-encoder teacher (ELECTRA-base) | nDCG@10 funnel | 0.0068 [-0.0013, 0.0150] | 0.0919 |
+| Cross-encoder teacher (ELECTRA-base) | nDCG Task 1 | 0.0150 [0.0104, 0.0197] | 0.0001 |
+| Distilled student, kd head | nDCG@10 funnel | 0.0004 [-0.0072, 0.0081] | 0.9120 |
+| Distilled student, kd head | nDCG Task 1 | 0.0112 [0.0067, 0.0158] | 0.0001 |
+| Distilled student, cls head | nDCG@10 funnel | 0.0000 [-0.0076, 0.0077] | 0.9918 |
+| Distilled student, cls head | nDCG Task 1 | 0.0114 [0.0068, 0.0159] | 0.0001 |
+| Cascade: LambdaMART, student on its top 20 (served) | nDCG@10 funnel | 0.0065 [0.0005, 0.0127] | 0.0333 |
+| Cascade: LambdaMART, student on its top 20 (served) | nDCG Task 1 | 0.0070 [0.0042, 0.0099] | 0.0001 |
+| LambdaMART + student score (stack) | nDCG@10 funnel | 0.0132 [0.0078, 0.0188] | 0.0001 |
+| LambdaMART + student score (stack) | nDCG Task 1 | 0.0108 [0.0075, 0.0142] | 0.0001 |
+
+Share of the teacher's gain over LambdaMART that the student keeps:
+
+| system | metric | LambdaMART | teacher | system score | share of teacher gain kept |
+|---|---|---|---|---|---|
+| Distilled student, kd head | nDCG@10 funnel | 0.4054 | 0.4122 | 0.4058 | 6% |
+| Distilled student, kd head | nDCG Task 1 | 0.8594 | 0.8744 | 0.8706 | 75% |
+| Cascade: LambdaMART, student on its top 20 (served) | nDCG@10 funnel | 0.4054 | 0.4122 | 0.4119 | 96% |
+| Cascade: LambdaMART, student on its top 20 (served) | nDCG Task 1 | 0.8594 | 0.8744 | 0.8663 | 46% |
+| LambdaMART + student score (stack) | nDCG@10 funnel | 0.4054 | 0.4122 | 0.4186 | 193% |
+| LambdaMART + student score (stack) | nDCG Task 1 | 0.8594 | 0.8744 | 0.8702 | 72% |
 
 LambdaMART feature importance (gain share, seed 0, top 12):
 
 | feature | gain share |
 |---|---|
-| rank_dense | 41.3% |
-| dense_cos | 13.9% |
-| rank_rrf | 9.2% |
-| qcov_text | 5.0% |
-| qnum_in_title | 3.5% |
-| text_len | 3.0% |
-| title_len | 2.5% |
-| bm25_title | 2.3% |
-| bm25_bullets | 2.1% |
-| bm25_text | 2.0% |
-| rank_bm25 | 1.5% |
-| q_chars | 1.5% |
+| rank_dense | 33.7% |
+| dense_cos | 11.3% |
+| rank_rrf | 9.6% |
+| qcov_text | 7.6% |
+| qnum_in_title | 4.2% |
+| text_len | 3.8% |
+| title_len | 3.2% |
+| bm25_title | 2.8% |
+| bm25_text | 2.8% |
+| bm25_bullets | 2.5% |
+| q_chars | 2.0% |
+| rank_bm25 | 2.0% |

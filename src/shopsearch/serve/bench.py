@@ -23,8 +23,9 @@ from shopsearch.serve.pipeline import STAGES, Config, Pipeline
 SYSTEM_NAME = {
     "retrieval": "Hybrid, no re-ranking",
     "lgbm": "Hybrid + LambdaMART",
-    "student": "Hybrid + distilled student",
+    "student": "Hybrid + distilled student (all 100)",
     "stack": "Hybrid + LambdaMART with student score",
+    "cascade": "Hybrid + LambdaMART, student on its top 20 (served)",
 }
 
 

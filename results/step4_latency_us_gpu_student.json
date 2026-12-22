@@ -1,0 +1,6 @@
+{
+ "Hybrid + LambdaMART": 55.43,
+ "Hybrid + LambdaMART, student on its top 20": 67.99,
+ "Hybrid + distilled student": 65.94,
+ "Hybrid + LambdaMART with student score": 79.38
+}

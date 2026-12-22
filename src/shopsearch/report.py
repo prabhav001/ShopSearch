@@ -97,7 +97,8 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
                 out.append(_frame(base, pl.read_parquet(p), col))
         return out
 
-    systems["LambdaMART (judged rows)"] = seeds_of(str(models_dir() / "lgbm_judged" / "val_scores_seed{s}.parquet"), "score")
+    systems["LambdaMART, in-sample dense features - replaced, D20"] = seeds_of(str(models_dir() / "lgbm_judged" / "val_scores_seed{s}.parquet"), "score")
+    systems["LambdaMART (cross-fitted dense features)"] = seeds_of(str(models_dir() / "lgbm_judged_cf" / "val_scores_seed{s}.parquet"), "score")
     u = seeds_of(str(models_dir() / "lgbm_union" / "val_scores_seed{s}.parquet"), "score", 1)
     if u:
         systems["LambdaMART (judged + unjudged as I) - rejected, D13"] = u
@@ -110,7 +111,19 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
         f = seeds_of(str(runs_dir(locale) / "student_s{s}_val.parquet"), f"student_{head}")
         if f:
             systems[f"Distilled student, {head} head"] = f
-    st = seeds_of(str(models_dir() / "lgbm_stack" / "val_scores_seed{s}.parquet"), "score")
+    casc = []
+    for s in range(3):
+        lp, sp = models_dir() / "lgbm_judged_cf" / f"val_scores_seed{s}.parquet", runs_dir(locale) / f"student_s{s}_val.parquet"
+        if lp.exists() and sp.exists():
+            from shopsearch.ranking.cascade import cascade_scores
+
+            lg = base.join(pl.read_parquet(lp).select("query_id", "product_id", pl.col("score").alias("lg")), on=["query_id", "product_id"], how="left")
+            top = lg.filter(pl.col("is_candidate")).sort(["query_id", "lg"], descending=[False, True]).group_by("query_id", maintain_order=True).head(20).select("query_id", "product_id")
+            top = top.join(pl.read_parquet(sp).select("query_id", "product_id", pl.col("student_kd").alias("st")), on=["query_id", "product_id"])
+            casc.append(cascade_scores(lg, top, 20).select("query_id", "product_id", "is_candidate", "esci_label", "score"))
+    if casc:
+        systems["Cascade: LambdaMART, student on its top 20 (served)"] = casc
+    st = seeds_of(str(models_dir() / "lgbm_stack_cf" / "val_scores_seed{s}.parquet"), "score")
     if st:
         systems["LambdaMART + student score (stack)"] = st
 
@@ -129,7 +142,7 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
                 row[f"{m} seed interval"] = seed_interval([float(np.mean(x[m])) for x in mats]).fmt()
         rows.append(row)
     table = pl.DataFrame(rows, infer_schema_length=None)
-    base_name = "LambdaMART (judged rows)"
+    base_name = "LambdaMART (cross-fitted dense features)"
     cmp = []
     for name in per:
         if name == base_name:
@@ -138,11 +151,13 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
             cmp.append({"ranker": name, "metric": m, "minus LambdaMART [95% CI]": paired_bootstrap(per[base_name][m], per[name][m]).fmt(),
                         "p": f"{randomization_test(per[base_name][m], per[name][m]):.4f}"})  # fmt: skip
     kept = []
-    tname, sname = "Cross-encoder teacher (ELECTRA-base)", "Distilled student, kd head"
-    if tname in per and sname in per:
+    tname = "Cross-encoder teacher (ELECTRA-base)"
+    for sname in ("Distilled student, kd head", "Cascade: LambdaMART, student on its top 20 (served)", "LambdaMART + student score (stack)"):
+        if tname not in per or sname not in per:
+            continue
         for m in ("nDCG@10 funnel", "nDCG Task 1"):
             lg, te, stu = (float(np.mean(per[k][m])) for k in (base_name, tname, sname))
-            kept.append({"metric": m, "LambdaMART": f"{lg:.4f}", "teacher": f"{te:.4f}", "student (kd)": f"{stu:.4f}",
+            kept.append({"system": sname, "metric": m, "LambdaMART": f"{lg:.4f}", "teacher": f"{te:.4f}", "system score": f"{stu:.4f}",
                          "share of teacher gain kept": f"{(stu - lg) / (te - lg):.0%}" if te != lg else "-"})  # fmt: skip
     md = [
         f"# Step 3: ranking the 100 hybrid candidates ({locale.upper()}, validation)",
@@ -162,7 +177,7 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
         md += ["Share of the teacher's gain over LambdaMART that the student keeps:", "", to_markdown(pl.DataFrame(kept)), ""]
     if lat:
         md += ["Latency (p95 ms, whole request, CPU) is in results/step4_latency_us.md.", ""]
-    imp = models_dir() / "lgbm_judged" / "importance_seed0.json"
+    imp = models_dir() / "lgbm_judged_cf" / "importance_seed0.json"
     if imp.exists():
         top = json.loads(imp.read_text())[:12]
         tot = sum(g for _, g in json.loads(imp.read_text()))

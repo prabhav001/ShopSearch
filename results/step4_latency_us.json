@@ -1,0 +1,8 @@
+{
+ "Hybrid, no re-ranking": "40 (CPU)",
+ "Hybrid + LambdaMART": "55 (CPU)",
+ "Hybrid + distilled student (all 100)": "66 (student on GPU); ~1,090 on CPU",
+ "Hybrid + LambdaMART, student on its top 20 (served)": "68 (student on GPU); 311 on CPU",
+ "Hybrid + LambdaMART with student score": "79 (student on GPU)",
+ "Hybrid + cross-encoder teacher (offline only)": "offline"
+}

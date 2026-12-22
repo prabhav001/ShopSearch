@@ -31,6 +31,7 @@ DENSE = "dense_ft_judged_i_s0"
 SEEDS = (0, 1, 2)
 LGBM = "lgbm_judged_cf"  # chosen on val (see docs/PROGRESS.md); stack = LGBM + student score
 STACK = "lgbm_stack_cf"
+CASCADE_K = 20
 
 
 def prepare(locale: str = "us") -> None:
@@ -86,7 +87,16 @@ def ranker_frames(locale: str = "us") -> dict[str, list[pl.DataFrame]]:
     }
     stud = [runs_dir(locale) / f"student_s{s}_test.parquet" for s in SEEDS]
     if all(p.exists() for p in stud):
-        out["Hybrid + distilled student"] = [_scores(pl.read_parquet(p), base, "student_kd") for p in stud]
+        from shopsearch.ranking.cascade import cascade_scores
+
+        casc = []
+        for s, p in zip(SEEDS, stud, strict=True):
+            lg = base.join(pl.read_parquet(runs_dir(locale) / f"lgbm_s{s}_test.parquet").select("query_id", "product_id", pl.col("score").alias("lg")), on=["query_id", "product_id"], how="left")
+            top = lg.filter(pl.col("is_candidate")).sort(["query_id", "lg"], descending=[False, True]).group_by("query_id", maintain_order=True).head(CASCADE_K).select("query_id", "product_id")
+            top = top.join(pl.read_parquet(p).select("query_id", "product_id", pl.col("student_kd").alias("st")), on=["query_id", "product_id"])
+            casc.append(cascade_scores(lg, top, CASCADE_K).select("query_id", "product_id", "is_candidate", "esci_label", "score"))
+        out["Hybrid + distilled student (all 100)"] = [_scores(pl.read_parquet(p), base, "student_kd") for p in stud]
+        out["Hybrid + LambdaMART, student on its top 20 (served)"] = casc
     stack = [runs_dir(locale) / f"lgbm_stack_s{s}_test.parquet" for s in SEEDS]
     if all(p.exists() for p in stack):
         out["Hybrid + LambdaMART with student score"] = [_scores(pl.read_parquet(p), base, "score") for p in stack]
@@ -191,7 +201,7 @@ def report(locale: str = "us", latency_path: str | None = None) -> None:
     print("\n".join(md))
 
     # Failure-case candidates for manual analysis (not committed as a table; read and explained by hand)
-    final = names[-2] if "teacher" in names[-1] else names[-1]
+    final = "Hybrid + LambdaMART, student on its top 20 (served)" if "Hybrid + LambdaMART, student on its top 20 (served)" in per else names[-1]
     f = pl.DataFrame({"query_id": qid_list, "ndcg": per[final]["nDCG@10 funnel"], "r100": hyb_r100})
     f = f.join(queries.select("query_id", "query", "n_E"), on="query_id").sort("ndcg")
     f.write_parquet(runs_dir(locale) / "failure_candidates_test.parquet")

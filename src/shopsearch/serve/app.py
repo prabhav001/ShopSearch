@@ -92,6 +92,7 @@ def health() -> dict:
         "status": "ok",
         "ranker": p.cfg.ranker,
         "device": p.cfg.device,
+        "student_device": p.cfg.student_device,
         "dense": p.cfg.dense,
         "index": p.cfg.index,
         "index_size": int(p.index.ntotal),
@@ -104,7 +105,7 @@ def search(
     q: str = Query(..., min_length=1, max_length=300),
     k: int = Query(10, ge=1, le=100),
     debug: bool = False,
-    ranker: str | None = Query(None, pattern="^(lgbm|student|stack|retrieval)$"),
+    ranker: str | None = Query(None, pattern="^(lgbm|student|stack|cascade|retrieval)$"),
 ) -> dict:
     p: Pipeline = state["pipeline"]
     m: Metrics = state["metrics"]

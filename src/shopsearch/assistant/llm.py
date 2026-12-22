@@ -117,10 +117,31 @@ class MockLLM:
         return Completion(json.dumps({"queries": [m.group(1).strip() if m else ""]}), 10, 10, 0.0)
 
 
+def free_gpu_mib() -> int:
+    """Free memory as nvidia-smi reports it (torch's view is unreliable on a shared WDDM GPU)."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=20, check=True,
+        ).stdout.split(",")
+        return int(out[0]) - int(out[1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
+
+
 def make_llm(kind: str | None = None):
     kind = kind or os.environ.get("SHOPSEARCH_LLM", "local")
     if kind == "claude":
         return ClaudeLLM()
     if kind == "mock":
         return MockLLM()
-    return LocalLLM(os.environ.get("SHOPSEARCH_LOCAL_LLM", "Qwen/Qwen2.5-3B-Instruct"))
+    model = os.environ.get("SHOPSEARCH_LOCAL_LLM")
+    if not model:
+        # 3B needs ~7 GB with its KV cache; on the shared GPU fall back to 1.5B when it won't fit.
+        model = "Qwen/Qwen2.5-3B-Instruct" if free_gpu_mib() >= 9000 else "Qwen/Qwen2.5-1.5B-Instruct"
+    llm = LocalLLM(model)
+    llm.name = f"local:{model}"
+    print(f"assistant LLM: {model}", flush=True)
+    return llm

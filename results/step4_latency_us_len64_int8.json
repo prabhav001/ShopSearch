@@ -1,0 +1,5 @@
+{
+ "Hybrid, no re-ranking": 40.14,
+ "Hybrid + LambdaMART": 52.31,
+ "Hybrid + distilled student": 591.68
+}
