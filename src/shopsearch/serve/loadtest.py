@@ -32,7 +32,9 @@ def query_log(n: int = 1000, seed: int = 0) -> list[str]:
     return q.sample(n=min(n, q.height), seed=seed)["query"].to_list()
 
 
-async def one_level(client: httpx.AsyncClient, url: str, queries: list[str], rps: float, seconds: float, offset: int):
+async def one_level(
+    client: httpx.AsyncClient, url: str, queries: list[str], rps: float, seconds: float, offset: int
+):
     n = int(rps * seconds)
     lat, stages, errors = [], {s: [] for s in (*STAGES, "total")}, 0
     t_start = time.perf_counter()
@@ -42,7 +44,9 @@ async def one_level(client: httpx.AsyncClient, url: str, queries: list[str], rps
         q = queries[(offset + i) % len(queries)]
         t0 = time.perf_counter()
         try:
-            r = await client.get(f"{url}/search", params={"q": q, "k": 10, "debug": "true"}, timeout=60)
+            r = await client.get(
+                f"{url}/search", params={"q": q, "k": 10, "debug": "true"}, timeout=60
+            )
             r.raise_for_status()
             lat.append((time.perf_counter() - t0) * 1000)
             for s, v in r.json()["timings_ms"].items():

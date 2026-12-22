@@ -50,7 +50,9 @@ class Metrics:
     def snapshot(self) -> dict:
         with self.lock:
             pct = {
-                s: {"p50": float(np.percentile(v, 50)), "p95": float(np.percentile(v, 95))} if v else None
+                s: {"p50": float(np.percentile(v, 50)), "p95": float(np.percentile(v, 95))}
+                if v
+                else None
                 for s, v in self.recent.items()
             }
             return {
@@ -59,7 +61,10 @@ class Metrics:
                 "empty_result_rate": self.empty / self.count if self.count else 0.0,
                 "latency_ms_recent": pct,
                 "histogram_ms": {
-                    s: {("le_inf" if b == float("inf") else f"le_{b:g}"): c for b, c in zip(BUCKETS_MS, h, strict=True)}
+                    s: {
+                        ("le_inf" if b == float("inf") else f"le_{b:g}"): c
+                        for b, c in zip(BUCKETS_MS, h, strict=True)
+                    }
                     for s, h in self.hist.items()
                 },
             }

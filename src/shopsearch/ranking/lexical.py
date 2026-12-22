@@ -89,7 +89,9 @@ def bm25_weights(tf: sp.csr_matrix) -> sp.csr_matrix:
 class LexicalIndex:
     """Field matrices + vocabulary, aligned with corpus row order (sorted product_id)."""
 
-    def __init__(self, vocab: Vocab, weights: dict[str, sp.csr_matrix], lengths: dict[str, np.ndarray]):
+    def __init__(
+        self, vocab: Vocab, weights: dict[str, sp.csr_matrix], lengths: dict[str, np.ndarray]
+    ):
         self.vocab = vocab
         self.w = weights
         self.len = lengths

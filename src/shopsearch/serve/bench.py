@@ -63,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     tag = f"_{args.tag}" if args.tag else ""
     loc = cfg.locale
-    (results_dir() / f"step4_latency_{loc}{tag}.md").write_text(to_markdown(df) + "\n", encoding="utf-8")
+    (results_dir() / f"step4_latency_{loc}{tag}.md").write_text(
+        to_markdown(df) + "\n", encoding="utf-8"
+    )
     lat = {SYSTEM_NAME[r["ranker"]]: r["total p95"] for r in rows}
     (results_dir() / f"step4_latency_{loc}{tag}.json").write_text(json.dumps(lat, indent=1))
     print(to_markdown(df))

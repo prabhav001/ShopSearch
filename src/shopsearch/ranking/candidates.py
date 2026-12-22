@@ -19,8 +19,12 @@ RANK_MISSING = DEPTH + 1
 def fuse_lists(bm25: pl.DataFrame, dense: pl.DataFrame, n: int = N_CANDIDATES) -> pl.DataFrame:
     """bm25 / dense: query_id, product_id, rank (each cut to DEPTH). Returns the candidate frame:
     query_id, product_id, rank_bm25, rank_dense, rank_rrf, rrf_score."""
-    b = bm25.filter(pl.col("rank") <= DEPTH).select("query_id", "product_id", pl.col("rank").alias("rank_bm25"))
-    d = dense.filter(pl.col("rank") <= DEPTH).select("query_id", "product_id", pl.col("rank").alias("rank_dense"))
+    b = bm25.filter(pl.col("rank") <= DEPTH).select(
+        "query_id", "product_id", pl.col("rank").alias("rank_bm25")
+    )
+    d = dense.filter(pl.col("rank") <= DEPTH).select(
+        "query_id", "product_id", pl.col("rank").alias("rank_dense")
+    )
     both = b.join(d, on=["query_id", "product_id"], how="full", coalesce=True)
     rrf = (1.0 / (RRF_K + pl.col("rank_bm25"))).fill_null(0.0) + (
         1.0 / (RRF_K + pl.col("rank_dense"))
@@ -28,7 +32,9 @@ def fuse_lists(bm25: pl.DataFrame, dense: pl.DataFrame, n: int = N_CANDIDATES) -
     return (
         both.with_columns(rrf.alias("rrf_score"))
         .sort(["query_id", "rrf_score", "product_id"], descending=[False, True, False])
-        .with_columns(pl.int_range(1, pl.len() + 1).over("query_id").cast(pl.Int32).alias("rank_rrf"))
+        .with_columns(
+            pl.int_range(1, pl.len() + 1).over("query_id").cast(pl.Int32).alias("rank_rrf")
+        )
         .filter(pl.col("rank_rrf") <= n)
         .with_columns(
             pl.col("rank_bm25").fill_null(RANK_MISSING).cast(pl.Int32),

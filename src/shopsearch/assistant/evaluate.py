@@ -21,22 +21,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 
 import numpy as np
 import polars as pl
 
-import re
-
-from shopsearch.assistant.core import COLOURS, MATERIALS, WORD_RE, Assistant, PipelineSearcher, prompt
+from shopsearch.assistant.core import (
+    COLOURS,
+    MATERIALS,
+    WORD_RE,
+    Assistant,
+    PipelineSearcher,
+    prompt,
+)
 from shopsearch.assistant.llm import make_llm
 from shopsearch.data import load_split, to_markdown
 from shopsearch.paths import results_dir
 from shopsearch.retrieval.common import runs_dir
 
-
-REWRITE_VERSION = "v2"  # v1 added constraints in 16 of 30 spot-checked rewrites (docs/PROGRESS.md D25)
+REWRITE_VERSION = (
+    "v2"  # v1 added constraints in 16 of 30 spot-checked rewrites (docs/PROGRESS.md D25)
+)
 SIZE_WORDS = {"small", "medium", "large", "xl", "xxl", "size", "inch", "inches", "ft", "feet", "oz", "ounce", "ounces",
               "pack", "pair", "pairs", "set", "count", "lb", "pound", "cm", "mm", "liter", "gallon", "cheap", "affordable",
               "price", "budget", "$"}  # fmt: skip
@@ -146,15 +153,48 @@ def write_metrics(g: pl.DataFrame, locale: str = "us") -> None:
     rows = [
         ("requests", str(n)),
         ("plan JSON valid", ratio(int(g["plan_valid"].sum()), n)),
-        ("citation validity, first attempt", ratio(int(g["first_n_cited"].sum() - g["first_invalid"].sum()), int(g["first_n_cited"].sum()))),
-        ("citation validity, final answer", ratio(int(g["final_n_cited"].sum() - g["final_invalid"].sum()), int(g["final_n_cited"].sum()))),
-        ("recommendation precision (cited products labelled E)", ratio(int(g["cited_E"].sum()), int(g["final_n_cited"].sum()))),
-        ("  cited products that are judged at all", ratio(int(g["cited_judged"].sum()), int(g["final_n_cited"].sum()))),
-        ("  E among judged cited products", ratio(int(g["cited_E"].sum()), int(g["cited_judged"].sum()))),
-        ("unsupported attribute rate, first attempt", ratio(int(g["first_unsupported"].sum()), int(g["first_attrs"].sum()))),
-        ("unsupported attribute rate, final answer (checker)", ratio(int(g["final_unsupported"].sum()), int(g["final_attrs"].sum()))),
-        ("correct abstention (no E product shown -> said so)", ratio(int(no_e["abstained"].sum()), no_e.height)),
-        ("abstained although an E product was shown", ratio(int(has_e["abstained"].sum()), has_e.height)),
+        (
+            "citation validity, first attempt",
+            ratio(
+                int(g["first_n_cited"].sum() - g["first_invalid"].sum()),
+                int(g["first_n_cited"].sum()),
+            ),
+        ),
+        (
+            "citation validity, final answer",
+            ratio(
+                int(g["final_n_cited"].sum() - g["final_invalid"].sum()),
+                int(g["final_n_cited"].sum()),
+            ),
+        ),
+        (
+            "recommendation precision (cited products labelled E)",
+            ratio(int(g["cited_E"].sum()), int(g["final_n_cited"].sum())),
+        ),
+        (
+            "  cited products that are judged at all",
+            ratio(int(g["cited_judged"].sum()), int(g["final_n_cited"].sum())),
+        ),
+        (
+            "  E among judged cited products",
+            ratio(int(g["cited_E"].sum()), int(g["cited_judged"].sum())),
+        ),
+        (
+            "unsupported attribute rate, first attempt",
+            ratio(int(g["first_unsupported"].sum()), int(g["first_attrs"].sum())),
+        ),
+        (
+            "unsupported attribute rate, final answer (checker)",
+            ratio(int(g["final_unsupported"].sum()), int(g["final_attrs"].sum())),
+        ),
+        (
+            "correct abstention (no E product shown -> said so)",
+            ratio(int(no_e["abstained"].sum()), no_e.height),
+        ),
+        (
+            "abstained although an E product was shown",
+            ratio(int(has_e["abstained"].sum()), has_e.height),
+        ),
         ("outcome: ok first time", ratio(int((g["status"] == "ok").sum()), n)),
         ("outcome: fixed by one regeneration", ratio(int((g["status"] == "regenerated").sum()), n)),
         ("outcome: fell back to a plain list", ratio(int((g["status"] == "fallback").sum()), n)),
@@ -163,8 +203,18 @@ def write_metrics(g: pl.DataFrame, locale: str = "us") -> None:
         col = f"ms_{k}"
         if col in g.columns:
             v = g[col].drop_nulls().to_numpy()
-            rows.append((f"latency {k} p50 / p95 (ms)", f"{np.percentile(v, 50):.0f} / {np.percentile(v, 95):.0f}"))
-    rows.append(("tokens per request in / out (mean)", f"{g['tokens_in'].mean():.0f} / {g['tokens_out'].mean():.0f}"))
+            rows.append(
+                (
+                    f"latency {k} p50 / p95 (ms)",
+                    f"{np.percentile(v, 50):.0f} / {np.percentile(v, 95):.0f}",
+                )
+            )
+    rows.append(
+        (
+            "tokens per request in / out (mean)",
+            f"{g['tokens_in'].mean():.0f} / {g['tokens_out'].mean():.0f}",
+        )
+    )
     df = pl.DataFrame({"metric": [r[0] for r in rows], "value": [r[1] for r in rows]})
     md = to_markdown(df)
     (results_dir() / f"step6_assistant_{locale}.md").write_text(md + "\n", encoding="utf-8")

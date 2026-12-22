@@ -52,13 +52,19 @@ class ClaudeLLM:
         if resp.stop_reason == "refusal":
             raise RuntimeError(f"model refused: {resp.stop_details}")
         text = "".join(b.text for b in resp.content if b.type == "text")
-        return Completion(text, resp.usage.input_tokens, resp.usage.output_tokens, time.perf_counter() - t0)
+        return Completion(
+            text, resp.usage.input_tokens, resp.usage.output_tokens, time.perf_counter() - t0
+        )
 
     def complete(self, prompt: str, max_tokens: int = 2000) -> Completion:
         return self._call(prompt, max_tokens, {"effort": self.effort})
 
     def complete_json(self, prompt: str, schema: dict, max_tokens: int = 2000) -> Completion:
-        return self._call(prompt, max_tokens, {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}})
+        return self._call(
+            prompt,
+            max_tokens,
+            {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
+        )
 
 
 class LocalLLM:
@@ -78,13 +84,22 @@ class LocalLLM:
     def complete(self, prompt: str, max_tokens: int = 300) -> Completion:
         t0 = time.perf_counter()
         msgs = [{"role": "user", "content": prompt}]
-        ids = self.tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt", return_dict=True)
+        ids = self.tok.apply_chat_template(
+            msgs, add_generation_prompt=True, return_tensors="pt", return_dict=True
+        )
         ids = {k: v.to(self.device) for k, v in ids.items()}
         with self.torch.inference_mode():
-            out = self.model.generate(**ids, max_new_tokens=max_tokens, do_sample=False, pad_token_id=self.tok.eos_token_id)
+            out = self.model.generate(
+                **ids,
+                max_new_tokens=max_tokens,
+                do_sample=False,
+                pad_token_id=self.tok.eos_token_id,
+            )
         new = out[0, ids["input_ids"].shape[1] :]
         text = self.tok.decode(new, skip_special_tokens=True).strip()
-        return Completion(text, int(ids["input_ids"].shape[1]), int(new.shape[0]), time.perf_counter() - t0)
+        return Completion(
+            text, int(ids["input_ids"].shape[1]), int(new.shape[0]), time.perf_counter() - t0
+        )
 
     def complete_json(self, prompt: str, schema: dict, max_tokens: int = 200) -> Completion:
         c = self.complete(prompt, max_tokens)
@@ -105,7 +120,9 @@ class MockLLM:
         if self.behaviour == "abstain" or not cards:
             text = "I couldn't find a good match among the results."
         elif self.behaviour == "hallucinate_id":
-            text = f"Try {cards[0][1][:40]} [{cards[0][0]}] or the deluxe model [B0NOTREAL0] or [42]."
+            text = (
+                f"Try {cards[0][1][:40]} [{cards[0][0]}] or the deluxe model [B0NOTREAL0] or [42]."
+            )
         elif self.behaviour == "bad_attribute":
             text = f"The {cards[0][1][:40]} in purple leather [{cards[0][0]}] is a good pick."
         else:
@@ -124,7 +141,10 @@ def free_gpu_mib() -> int:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=20, check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
         ).stdout.split(",")
         return int(out[0]) - int(out[1])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
@@ -140,7 +160,9 @@ def make_llm(kind: str | None = None):
     model = os.environ.get("SHOPSEARCH_LOCAL_LLM")
     if not model:
         # 3B needs ~7 GB with its KV cache; on the shared GPU fall back to 1.5B when it won't fit.
-        model = "Qwen/Qwen2.5-3B-Instruct" if free_gpu_mib() >= 9000 else "Qwen/Qwen2.5-1.5B-Instruct"
+        model = (
+            "Qwen/Qwen2.5-3B-Instruct" if free_gpu_mib() >= 9000 else "Qwen/Qwen2.5-1.5B-Instruct"
+        )
     llm = LocalLLM(model)
     llm.name = f"local:{model}"
     print(f"assistant LLM: {model}", flush=True)

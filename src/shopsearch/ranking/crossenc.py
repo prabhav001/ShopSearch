@@ -52,7 +52,9 @@ class PairModel(nn.Module):
     def save(self, path: Path, meta: dict) -> None:
         path.mkdir(parents=True, exist_ok=True)
         torch.save(self.state_dict(), path / "model.pt")
-        (path / "meta.json").write_text(json.dumps({"base": self.base, "heads": list(self.heads), **meta}, indent=2))
+        (path / "meta.json").write_text(
+            json.dumps({"base": self.base, "heads": list(self.heads), **meta}, indent=2)
+        )
 
     @classmethod
     def load(cls, path: Path, device: str = "cuda") -> tuple[PairModel, dict]:
@@ -71,7 +73,9 @@ class PairData:
 
     def __init__(self, queries: pl.DataFrame, products: pl.DataFrame):
         self.q = dict(zip(queries["query_id"].to_list(), queries["query"].to_list(), strict=True))
-        self.p = dict(zip(products["product_id"].to_list(), products["text"].to_list(), strict=True))
+        self.p = dict(
+            zip(products["product_id"].to_list(), products["text"].to_list(), strict=True)
+        )
 
     def texts(self, qids, pids) -> tuple[list[str], list[str]]:
         return [self.q[q] for q in qids], [self.p[p] or "" for p in pids]
@@ -86,7 +90,11 @@ def tokenize(tok, queries: list[str], products: list[str], max_len: int, device:
         padding=True,
         return_tensors="pt",
     )
-    return {k: v.to(device) for k, v in enc.items() if k in ("input_ids", "attention_mask", "token_type_ids")}
+    return {
+        k: v.to(device)
+        for k, v in enc.items()
+        if k in ("input_ids", "attention_mask", "token_type_ids")
+    }
 
 
 def train_model(
@@ -113,15 +121,25 @@ def train_model(
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     if grad_checkpointing:  # recompute activations in backward: far less memory, ~30% more time
-        model.encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.encoder.gradient_checkpointing_enable(
+            gradient_checkpointing_kwargs={"use_reentrant": False}
+        )
     model.to(device).train()
     n = rows.height
     steps_per_epoch = math.ceil(n / batch_size)
     total = int(steps_per_epoch * epochs)
     no_decay = ("bias", "LayerNorm.weight", "layernorm", "norm")
     groups = [
-        {"params": [p for nme, p in model.named_parameters() if not any(k in nme for k in no_decay)], "weight_decay": 0.01},
-        {"params": [p for nme, p in model.named_parameters() if any(k in nme for k in no_decay)], "weight_decay": 0.0},
+        {
+            "params": [
+                p for nme, p in model.named_parameters() if not any(k in nme for k in no_decay)
+            ],
+            "weight_decay": 0.01,
+        },
+        {
+            "params": [p for nme, p in model.named_parameters() if any(k in nme for k in no_decay)],
+            "weight_decay": 0.0,
+        },
     ]
     opt = torch.optim.AdamW(groups, lr=lr)
     sched = get_linear_schedule_with_warmup(opt, int(0.06 * total), total)
@@ -147,13 +165,20 @@ def train_model(
             step += 1
             if step % log_every == 0:
                 el = time.perf_counter() - t0
-                print(f"step {step}/{total} loss {running / log_every:.4f} {el / step:.3f} s/step eta {(total - step) * el / step / 60:.0f} min", flush=True)
+                print(
+                    f"step {step}/{total} loss {running / log_every:.4f} {el / step:.3f} s/step eta {(total - step) * el / step / 60:.0f} min",
+                    flush=True,
+                )
                 running = 0.0
     model.eval()
     if grad_checkpointing:
         model.encoder.gradient_checkpointing_disable()
     peak = torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else 0.0
-    return {"steps": total, "train_seconds": round(time.perf_counter() - t0), "peak_gpu_gb": round(peak, 2)}
+    return {
+        "steps": total,
+        "train_seconds": round(time.perf_counter() - t0),
+        "peak_gpu_gb": round(peak, 2),
+    }
 
 
 @torch.no_grad()
@@ -184,7 +209,10 @@ def score_pairs(
         for h, v in out.items():
             outs[h].append(v.float().cpu().numpy())
         if i % 500 == 0 and i:
-            print(f"scored {s:,}/{len(order):,} pairs, {s / (time.perf_counter() - t0):.0f} pairs/s", flush=True)
+            print(
+                f"scored {s:,}/{len(order):,} pairs, {s / (time.perf_counter() - t0):.0f} pairs/s",
+                flush=True,
+            )
     res = {}
     for h, chunks in outs.items():
         arr = np.concatenate(chunks)

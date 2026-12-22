@@ -32,5 +32,7 @@ def summarise(scores: dict[str, np.ndarray]) -> dict[str, str]:
 def compare(base: dict[str, np.ndarray], system: dict[str, np.ndarray]) -> dict[str, str]:
     out = {}
     for m in base:
-        out[m] = f"{paired_bootstrap(base[m], system[m]).fmt()} p={randomization_test(base[m], system[m]):.4f}"
+        out[m] = (
+            f"{paired_bootstrap(base[m], system[m]).fmt()} p={randomization_test(base[m], system[m]):.4f}"
+        )
     return out

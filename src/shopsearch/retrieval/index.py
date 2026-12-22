@@ -107,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
             sc, idx = index.search(q, K)  # FAISS returns (distances, ids)
             if kind == "flat":
                 exact_idx = idx
-            overlap = np.mean([len(set(a) & set(b)) / K for a, b in zip(idx, exact_idx, strict=True)])
+            overlap = np.mean(
+                [len(set(a) & set(b)) / K for a, b in zip(idx, exact_idx, strict=True)]
+            )
             run = topk_to_run(qids, idx, sc, pids)
             rec = recall_per_query(run, qrels, k=K)["recall"].fill_null(np.nan).to_numpy()
             p50, p95 = latency_ms(index, q)

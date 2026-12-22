@@ -64,7 +64,9 @@ class FeatureBuilder:
         self.titles = products["title"].to_list()
         self.texts = products["text"].to_list()
         bullets = products["bullets"]
-        self.n_bullets = (bullets.str.count_matches("\n").fill_null(-1) + 1).to_numpy().astype(np.float32)
+        self.n_bullets = (
+            (bullets.str.count_matches("\n").fill_null(-1) + 1).to_numpy().astype(np.float32)
+        )
         self.has_desc = products["description"].is_not_null().to_numpy().astype(np.float32)
         self.has_brand = products["brand"].is_not_null().to_numpy().astype(np.float32)
         self.has_color = products["color"].is_not_null().to_numpy().astype(np.float32)
@@ -86,7 +88,9 @@ class FeatureBuilder:
     def load(cls, dense_name: str, locale: str = "us") -> FeatureBuilder:
         lex = LexicalIndex.load(locale)
         emb = np.load(indexes_dir(locale) / dense_name / "emb.npy", mmap_mode="r")
-        products = load_corpus(locale, ["product_id", "title", "brand", "color", "bullets", "description", "text"])
+        products = load_corpus(
+            locale, ["product_id", "title", "brand", "color", "bullets", "description", "text"]
+        )
         return cls(lex, emb, products)
 
     def query_features(self, query: str) -> dict[str, float]:
@@ -105,15 +109,26 @@ class FeatureBuilder:
         self, query: str, q_emb: np.ndarray, product_ids: list[str], ranks: np.ndarray
     ) -> np.ndarray:
         """Feature matrix (n_products, len(FEATURES)) for one query. ranks: (n, 3) bm25/dense/rrf."""
-        rows = np.fromiter((self.pid_to_row[p] for p in product_ids), dtype=np.int64, count=len(product_ids))
+        rows = np.fromiter(
+            (self.pid_to_row[p] for p in product_ids), dtype=np.int64, count=len(product_ids)
+        )
         lex = self.lex
         q_ids = lex.query_ids(query)
         nq = max(len(q_ids), 1)
         f = {}
-        for name, field in (("text", "text"), ("title", "title"), ("brand", "brand"), ("color", "color"), ("bullets", "bullets"), ("desc", "description")):
+        for name, field in (
+            ("text", "text"),
+            ("title", "title"),
+            ("brand", "brand"),
+            ("color", "color"),
+            ("bullets", "bullets"),
+            ("desc", "description"),
+        ):
             f[f"bm25_{name}"] = lex.scores(field, rows, q_ids)
         f["dense_cos"] = np.asarray(self.emb[rows] @ q_emb, dtype=np.float32)
-        f["rank_bm25"], f["rank_dense"], f["rank_rrf"] = (ranks[:, i].astype(np.float32) for i in range(3))
+        f["rank_bm25"], f["rank_dense"], f["rank_rrf"] = (
+            ranks[:, i].astype(np.float32) for i in range(3)
+        )
         m_title = lex.matched("title", rows, q_ids)
         m_brand = lex.matched("brand", rows, q_ids)
         m_color = lex.matched("color", rows, q_ids)
@@ -130,8 +145,12 @@ class FeatureBuilder:
         f["color_in_query"] = np.where(cl > 0, np.minimum(m_color / np.maximum(cl, 1), 1), -1)
         qn = _numbers(query)
         if qn:
-            f["qnum_in_title"] = np.array([len(qn & _numbers(self.titles[r])) / len(qn) for r in rows], dtype=np.float32)
-            f["qnum_in_text"] = np.array([len(qn & _numbers(self.texts[r])) / len(qn) for r in rows], dtype=np.float32)
+            f["qnum_in_title"] = np.array(
+                [len(qn & _numbers(self.titles[r])) / len(qn) for r in rows], dtype=np.float32
+            )
+            f["qnum_in_text"] = np.array(
+                [len(qn & _numbers(self.texts[r])) / len(qn) for r in rows], dtype=np.float32
+            )
         else:
             f["qnum_in_title"] = f["qnum_in_text"] = np.full(len(rows), -1.0, dtype=np.float32)
         f["title_len"] = self.title_len[rows]
@@ -146,7 +165,9 @@ class FeatureBuilder:
         return np.column_stack([np.asarray(f[name], dtype=np.float32) for name in FEATURES])
 
 
-def query_embeddings(dense_name: str, queries: pl.DataFrame, locale: str = "us", device: str | None = None) -> np.ndarray:
+def query_embeddings(
+    dense_name: str, queries: pl.DataFrame, locale: str = "us", device: str | None = None
+) -> np.ndarray:
     meta = json.loads((indexes_dir(locale) / dense_name / "meta.json").read_text())
     enc = load_encoder(meta["model"], device=device)
     if device == "cpu":
@@ -154,7 +175,14 @@ def query_embeddings(dense_name: str, queries: pl.DataFrame, locale: str = "us",
     return encode_queries(enc, queries["query"].to_list(), meta["prompt"])
 
 
-def build_split(builder: FeatureBuilder, dense_name: str, split: str, locale: str = "us", allow_test: bool = False, device: str | None = None) -> pl.DataFrame:
+def build_split(
+    builder: FeatureBuilder,
+    dense_name: str,
+    split: str,
+    locale: str = "us",
+    allow_test: bool = False,
+    device: str | None = None,
+) -> pl.DataFrame:
     queries, qrels = load_split(split, locale, allow_test=allow_test)
     pairs = with_judged(candidates(split, dense_name, locale), qrels)
     q_emb = query_embeddings(dense_name, queries, locale, device)
@@ -169,7 +197,13 @@ def build_split(builder: FeatureBuilder, dense_name: str, split: str, locale: st
     x = np.concatenate(blocks)
     print(f"{split}: features for {pairs.height:,} pairs in {time.perf_counter() - t0:.0f} s")
     feats = pl.DataFrame(x, schema=FEATURES)
-    return pl.concat([pairs.select("query_id", "product_id", "esci_label", "is_candidate", "rank_rrf"), feats.drop("rank_rrf")], how="horizontal")
+    return pl.concat(
+        [
+            pairs.select("query_id", "product_id", "esci_label", "is_candidate", "rank_rrf"),
+            feats.drop("rank_rrf"),
+        ],
+        how="horizontal",
+    )
 
 
 def build_crossfit_train(dense_name: str, locale: str = "us") -> pl.DataFrame:
@@ -197,7 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--locale", default="us")
     p.add_argument("--device", default=None)
     p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
-    p.add_argument("--crossfit", action="store_true", help="write features_train_cf from the fold models")
+    p.add_argument(
+        "--crossfit", action="store_true", help="write features_train_cf from the fold models"
+    )
     args = p.parse_args(argv)
     if args.crossfit:
         df = build_crossfit_train(args.dense, args.locale)
@@ -206,7 +242,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     builder = FeatureBuilder.load(args.dense, args.locale)
     for split in args.splits:
-        df = build_split(builder, args.dense, split, args.locale, allow_test=args.allow_test, device=args.device)
+        df = build_split(
+            builder, args.dense, split, args.locale, allow_test=args.allow_test, device=args.device
+        )
         df.write_parquet(features_path(split, args.locale))
         print(split, df.shape, df.filter(pl.col("is_candidate")).height, "candidate rows")
     return 0

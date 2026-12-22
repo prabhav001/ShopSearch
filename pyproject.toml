@@ -51,3 +51,4 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "NPY"]
+ignore = ["E501"]  # `ruff format` keeps code at 100 columns; long string literals are allowed

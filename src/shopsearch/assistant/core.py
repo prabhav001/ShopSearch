@@ -33,7 +33,9 @@ MAX_BULLETS = 3
 BULLET_CHARS = 160
 
 CITE_RE = re.compile(r"\[([A-Z0-9]{10})\]")
-ABSTAIN_RE = re.compile(r"\b(couldn'?t|could not|can'?t|cannot|unable to) find\b|\bno (good )?match", re.I)
+ABSTAIN_RE = re.compile(
+    r"\b(couldn'?t|could not|can'?t|cannot|unable to) find\b|\bno (good )?match", re.I
+)
 COLOURS = {
     "black", "white", "red", "blue", "green", "yellow", "pink", "purple", "orange", "brown", "grey",
     "gray", "silver", "gold", "beige", "navy", "teal", "maroon", "ivory", "tan", "khaki", "turquoise",
@@ -93,7 +95,9 @@ def format_cards(cards: list[dict], numbered: bool = True) -> str:
     the product id; small models copy short numbers far more reliably than 10-character ids."""
     out = []
     for i, c in enumerate(cards, 1):
-        out.append(f"[{i}] {c['title'] or ''}" if numbered else f"[{c['product_id']}] {c['title'] or ''}")
+        out.append(
+            f"[{i}] {c['title'] or ''}" if numbered else f"[{c['product_id']}] {c['title'] or ''}"
+        )
         meta = " | ".join(f"{k}: {c[k]}" for k in ("brand", "color") if c.get(k))
         if meta:
             out.append(f"  {meta}")
@@ -134,7 +138,9 @@ def check_answer(answer: str, cards: list[dict]) -> Check:
             continue
         texts = [card_text(shown[i]) for i in cited]
         words = _words(CITE_RE.sub(" ", sent))
-        attrs = [(w, "colour") for w in words & COLOURS] + [(w, "material") for w in words & MATERIALS]
+        attrs = [(w, "colour") for w in words & COLOURS] + [
+            (w, "material") for w in words & MATERIALS
+        ]
         low = sent.lower()
         attrs += [(b, "brand") for b in brands if re.search(rf"(?<!\w){re.escape(b)}(?!\w)", low)]
         for a, kind in attrs:
@@ -202,7 +208,9 @@ class Assistant:
             trace["plan_valid"] = False
         return queries
 
-    def answer(self, request: str, cards: list[dict], trace: dict, feedback: str | None = None) -> str:
+    def answer(
+        self, request: str, cards: list[dict], trace: dict, feedback: str | None = None
+    ) -> str:
         p = prompt("answer", request=request, cards=format_cards(cards))
         if feedback:
             p += f"\n\nYour previous answer had problems: {feedback}\nWrite a corrected answer that follows every rule."
@@ -216,12 +224,21 @@ class Assistant:
 
     def run(self, request: str) -> dict:
         t0 = time.perf_counter()
-        trace = {"request": request, "prompt_version": PROMPT_VERSION, "llm": getattr(self.llm, "name", "?"), "tokens": {"in": 0, "out": 0}, "timings_ms": {}}
+        trace = {
+            "request": request,
+            "prompt_version": PROMPT_VERSION,
+            "llm": getattr(self.llm, "name", "?"),
+            "tokens": {"in": 0, "out": 0},
+            "timings_ms": {},
+        }
         queries = self.plan(request, trace)
         trace["queries"] = queries
         t = time.perf_counter()
         lists = [self.searcher.search(q, self.k) for q in queries]
-        cards = [dict(self.searcher.card(c["product_id"]), score=c.get("score")) for c in merge_results(lists)]
+        cards = [
+            dict(self.searcher.card(c["product_id"]), score=c.get("score"))
+            for c in merge_results(lists)
+        ]
         trace["timings_ms"]["search"] = (time.perf_counter() - t) * 1000
         trace["shown_ids"] = [c["product_id"] for c in cards]
         attempts = []
@@ -242,16 +259,27 @@ class Assistant:
                 break
             problems = []
             if chk.invalid_ids:
-                problems.append(f"these citations are not product cards: {', '.join(chk.invalid_ids)}")
+                problems.append(
+                    f"these citations are not product cards: {', '.join(chk.invalid_ids)}"
+                )
             for u in chk.unsupported:
                 problems.append(f"'{u['attribute']}' is not in the card of {', '.join(u['cited'])}")
             if not chk.n_citations and not chk.abstained:
-                problems.append("write the card number in square brackets after each product you recommend, like [2]")
+                problems.append(
+                    "write the card number in square brackets after each product you recommend, like [2]"
+                )
             feedback = "; ".join(problems)
-        trace["timings_ms"]["check"] = (time.perf_counter() - t) * 1000 - trace["timings_ms"].get("answer", 0.0)
+        trace["timings_ms"]["check"] = (time.perf_counter() - t) * 1000 - trace["timings_ms"].get(
+            "answer", 0.0
+        )
         if final is None:
             status = "fallback"
-            final = "Here are the top results:\n" + "\n".join(f"- {c['title']} [{c['product_id']}]" for c in cards[:3]) if cards else "I couldn't find any products for that request."
+            final = (
+                "Here are the top results:\n"
+                + "\n".join(f"- {c['title']} [{c['product_id']}]" for c in cards[:3])
+                if cards
+                else "I couldn't find any products for that request."
+            )
         trace["attempts"] = attempts
         trace["status"] = status
         trace["answer"] = final

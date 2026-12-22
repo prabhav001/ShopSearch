@@ -21,7 +21,12 @@ def test_rrf_prefers_products_in_both_lists():
 
 
 def test_topk_to_run_drops_padding():
-    run = topk_to_run([7, 8], np.array([[0, 1], [2, -1]]), np.array([[0.9, 0.5], [0.3, 0.0]]), np.array(["a", "b", "c"]))
+    run = topk_to_run(
+        [7, 8],
+        np.array([[0, 1], [2, -1]]),
+        np.array([[0.9, 0.5], [0.3, 0.0]]),
+        np.array(["a", "b", "c"]),
+    )
     assert run["product_id"].to_list() == ["a", "b", "c"]
     assert run["rank"].to_list() == [1, 2, 1]
 

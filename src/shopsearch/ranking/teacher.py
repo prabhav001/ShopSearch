@@ -19,7 +19,15 @@ import numpy as np
 import polars as pl
 
 from shopsearch.data import load_split
-from shopsearch.ranking.crossenc import CLASSES, PairData, PairModel, ce_loss, load_tokenizer, score_pairs, train_model
+from shopsearch.ranking.crossenc import (
+    CLASSES,
+    PairData,
+    PairModel,
+    ce_loss,
+    load_tokenizer,
+    score_pairs,
+    train_model,
+)
 from shopsearch.ranking.features import features_path
 from shopsearch.retrieval.common import load_corpus, models_dir, runs_dir
 
@@ -47,12 +55,25 @@ def cmd_train(locale: str, max_steps_frac: float = 1.0) -> None:
         model, tok, data, rows, max_len=MAX_LEN, batch_size=BATCH, lr=LR,
         epochs=EPOCHS * max_steps_frac, seed=SEED, loss_fn=ce_loss,
     )  # fmt: skip
-    model.save(teacher_dir(), {"max_len": MAX_LEN, "batch": BATCH, "lr": LR, "epochs": EPOCHS * max_steps_frac, "seed": SEED, **info})
+    model.save(
+        teacher_dir(),
+        {
+            "max_len": MAX_LEN,
+            "batch": BATCH,
+            "lr": LR,
+            "epochs": EPOCHS * max_steps_frac,
+            "seed": SEED,
+            **info,
+        },
+    )
     print("saved teacher", info)
 
 
 def pairs_to_score(split: str, locale: str) -> pl.DataFrame:
-    feats = pl.read_parquet(features_path(split, locale), columns=["query_id", "product_id", "esci_label", "is_candidate"])
+    feats = pl.read_parquet(
+        features_path(split, locale),
+        columns=["query_id", "product_id", "esci_label", "is_candidate"],
+    )
     if split != "train":
         return feats.select("query_id", "product_id")
     judged = feats.filter(pl.col("esci_label").is_not_null())
@@ -64,7 +85,9 @@ def pairs_to_score(split: str, locale: str) -> pl.DataFrame:
         .with_columns(pl.int_range(pl.len()).over("query_id").alias("i"))
         .filter(pl.col("i") < UNJUDGED_PER_QUERY)
     )
-    return pl.concat([judged.select("query_id", "product_id"), unj.select("query_id", "product_id")]).sort("query_id", "product_id")
+    return pl.concat(
+        [judged.select("query_id", "product_id"), unj.select("query_id", "product_id")]
+    ).sort("query_id", "product_id")
 
 
 def cmd_score(splits: list[str], locale: str) -> None:
@@ -74,8 +97,12 @@ def cmd_score(splits: list[str], locale: str) -> None:
     for split in splits:
         queries, _ = load_split(split, locale, allow_test=split == "test")
         pairs = pairs_to_score(split, locale)
-        logits = score_pairs(model, tok, PairData(queries, products), pairs, max_len=meta["max_len"], batch_size=256)["cls"]
-        out = pairs.with_columns([pl.Series(f"logit_{c}", logits[:, i]) for i, c in enumerate(CLASSES)])
+        logits = score_pairs(
+            model, tok, PairData(queries, products), pairs, max_len=meta["max_len"], batch_size=256
+        )["cls"]
+        out = pairs.with_columns(
+            [pl.Series(f"logit_{c}", logits[:, i]) for i, c in enumerate(CLASSES)]
+        )
         out.write_parquet(runs_dir(locale) / f"teacher_{split}.parquet")
         print(split, out.shape)
 

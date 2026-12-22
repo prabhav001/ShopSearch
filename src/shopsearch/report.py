@@ -51,7 +51,10 @@ def step2(locale: str = "us") -> str:
         from shopsearch.retrieval.evaluate import per_query_scores
 
         _, qrels = load_split("val", locale)
-        means = [np.nanmean(per_query_scores(load_run(r, "val", locale), qrels)["R@100 E"]) for r in seeds]
+        means = [
+            np.nanmean(per_query_scores(load_run(r, "val", locale), qrels)["R@100 E"])
+            for r in seeds
+        ]
         extra = f"\nFine-tuned (chosen recipe) R@100 E over {len(seeds)} seeds: {seed_interval(means).fmt()} (t-interval across seeds).\n"
     idx = indexes_dir(locale) / "dense_ft_judged_i_s0" / "index_comparison.md"
     md = [
@@ -77,17 +80,26 @@ def step2(locale: str = "us") -> str:
 
 
 def _frame(base: pl.DataFrame, scores: pl.DataFrame, col: str) -> pl.DataFrame:
-    return base.join(scores.select("query_id", "product_id", pl.col(col).alias("score")), on=["query_id", "product_id"], how="left").with_columns(
-        pl.col("score").fill_null(-1e9)
-    )
+    return base.join(
+        scores.select("query_id", "product_id", pl.col(col).alias("score")),
+        on=["query_id", "product_id"],
+        how="left",
+    ).with_columns(pl.col("score").fill_null(-1e9))
 
 
 def step3(locale: str = "us", latency: str | None = None) -> str:
     from shopsearch.ranking.crossenc import CLASSES, logits_to_scores
 
     _, qrels = load_split("val", locale)
-    base = pl.read_parquet(features_path("val", locale), columns=["query_id", "product_id", "is_candidate", "esci_label", "rank_rrf"])
-    systems: dict[str, list[pl.DataFrame]] = {"Retrieval order (hybrid RRF)": [base.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score"))]}
+    base = pl.read_parquet(
+        features_path("val", locale),
+        columns=["query_id", "product_id", "is_candidate", "esci_label", "rank_rrf"],
+    )
+    systems: dict[str, list[pl.DataFrame]] = {
+        "Retrieval order (hybrid RRF)": [
+            base.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score"))
+        ]
+    }
 
     def seeds_of(pattern: str, col: str, n: int = 3) -> list[pl.DataFrame]:
         out = []
@@ -97,15 +109,23 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
                 out.append(_frame(base, pl.read_parquet(p), col))
         return out
 
-    systems["LambdaMART, in-sample dense features - replaced, D20"] = seeds_of(str(models_dir() / "lgbm_judged" / "val_scores_seed{s}.parquet"), "score")
-    systems["LambdaMART (cross-fitted dense features)"] = seeds_of(str(models_dir() / "lgbm_judged_cf" / "val_scores_seed{s}.parquet"), "score")
+    systems["LambdaMART, in-sample dense features - replaced, D20"] = seeds_of(
+        str(models_dir() / "lgbm_judged" / "val_scores_seed{s}.parquet"), "score"
+    )
+    systems["LambdaMART (cross-fitted dense features)"] = seeds_of(
+        str(models_dir() / "lgbm_judged_cf" / "val_scores_seed{s}.parquet"), "score"
+    )
     u = seeds_of(str(models_dir() / "lgbm_union" / "val_scores_seed{s}.parquet"), "score", 1)
     if u:
         systems["LambdaMART (judged + unjudged as I) - rejected, D13"] = u
     t = runs_dir(locale) / "teacher_val.parquet"
     if t.exists():
         tt = pl.read_parquet(t)
-        tt = tt.with_columns(pl.Series("score", logits_to_scores(tt.select([f"logit_{c}" for c in CLASSES]).to_numpy())))
+        tt = tt.with_columns(
+            pl.Series(
+                "score", logits_to_scores(tt.select([f"logit_{c}" for c in CLASSES]).to_numpy())
+            )
+        )
         systems["Cross-encoder teacher (ELECTRA-base)"] = [_frame(base, tt, "score")]
     for head in ("kd", "cls"):
         f = seeds_of(str(runs_dir(locale) / "student_s{s}_val.parquet"), f"student_{head}")
@@ -113,14 +133,36 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
             systems[f"Distilled student, {head} head"] = f
     casc = []
     for s in range(3):
-        lp, sp = models_dir() / "lgbm_judged_cf" / f"val_scores_seed{s}.parquet", runs_dir(locale) / f"student_s{s}_val.parquet"
+        lp, sp = (
+            models_dir() / "lgbm_judged_cf" / f"val_scores_seed{s}.parquet",
+            runs_dir(locale) / f"student_s{s}_val.parquet",
+        )
         if lp.exists() and sp.exists():
             from shopsearch.ranking.cascade import cascade_scores
 
-            lg = base.join(pl.read_parquet(lp).select("query_id", "product_id", pl.col("score").alias("lg")), on=["query_id", "product_id"], how="left")
-            top = lg.filter(pl.col("is_candidate")).sort(["query_id", "lg"], descending=[False, True]).group_by("query_id", maintain_order=True).head(20).select("query_id", "product_id")
-            top = top.join(pl.read_parquet(sp).select("query_id", "product_id", pl.col("student_kd").alias("st")), on=["query_id", "product_id"])
-            casc.append(cascade_scores(lg, top, 20).select("query_id", "product_id", "is_candidate", "esci_label", "score"))
+            lg = base.join(
+                pl.read_parquet(lp).select("query_id", "product_id", pl.col("score").alias("lg")),
+                on=["query_id", "product_id"],
+                how="left",
+            )
+            top = (
+                lg.filter(pl.col("is_candidate"))
+                .sort(["query_id", "lg"], descending=[False, True])
+                .group_by("query_id", maintain_order=True)
+                .head(20)
+                .select("query_id", "product_id")
+            )
+            top = top.join(
+                pl.read_parquet(sp).select(
+                    "query_id", "product_id", pl.col("student_kd").alias("st")
+                ),
+                on=["query_id", "product_id"],
+            )
+            casc.append(
+                cascade_scores(lg, top, 20).select(
+                    "query_id", "product_id", "is_candidate", "esci_label", "score"
+                )
+            )
     if casc:
         systems["Cascade: LambdaMART, student on its top 20 (served)"] = casc
     st = seeds_of(str(models_dir() / "lgbm_stack_cf" / "val_scores_seed{s}.parquet"), "score")
@@ -139,7 +181,9 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
         for m in ("nDCG@10 funnel", "nDCG Task 1", "nDCG@10 Task 1"):
             row[m] = bootstrap_ci(avg[m]).fmt()
             if len(mats) >= 2:
-                row[f"{m} seed interval"] = seed_interval([float(np.mean(x[m])) for x in mats]).fmt()
+                row[f"{m} seed interval"] = seed_interval(
+                    [float(np.mean(x[m])) for x in mats]
+                ).fmt()
         rows.append(row)
     table = pl.DataFrame(rows, infer_schema_length=None)
     base_name = "LambdaMART (cross-fitted dense features)"
@@ -152,7 +196,11 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
                         "p": f"{randomization_test(per[base_name][m], per[name][m]):.4f}"})  # fmt: skip
     kept = []
     tname = "Cross-encoder teacher (ELECTRA-base)"
-    for sname in ("Distilled student, kd head", "Cascade: LambdaMART, student on its top 20 (served)", "LambdaMART + student score (stack)"):
+    for sname in (
+        "Distilled student, kd head",
+        "Cascade: LambdaMART, student on its top 20 (served)",
+        "LambdaMART + student score (stack)",
+    ):
         if tname not in per or sname not in per:
             continue
         for m in ("nDCG@10 funnel", "nDCG Task 1"):
@@ -174,7 +222,12 @@ def step3(locale: str = "us", latency: str | None = None) -> str:
         "",
     ]
     if kept:
-        md += ["Share of the teacher's gain over LambdaMART that the student keeps:", "", to_markdown(pl.DataFrame(kept)), ""]
+        md += [
+            "Share of the teacher's gain over LambdaMART that the student keeps:",
+            "",
+            to_markdown(pl.DataFrame(kept)),
+            "",
+        ]
     if lat:
         md += ["Latency (p95 ms, whole request, CPU) is in results/step4_latency_us.md.", ""]
     imp = models_dir() / "lgbm_judged_cf" / "importance_seed0.json"

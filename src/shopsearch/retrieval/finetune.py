@@ -54,14 +54,20 @@ def fold_ids(fold: str, locale: str = "us") -> set[int]:
     """Train query ids of fold "A" or "B" (a fixed random half each)."""
     queries, _ = load_split("train", locale)
     ids = np.sort(queries["query_id"].to_numpy())
-    a = set(np.random.default_rng(FOLD_SEED).choice(ids, size=ids.size // 2, replace=False).tolist())
+    a = set(
+        np.random.default_rng(FOLD_SEED).choice(ids, size=ids.size // 2, replace=False).tolist()
+    )
     return a if fold == "A" else set(ids.tolist()) - a
+
+
 UNJUDGED_MAX_RANK = 10  # bm25_unjudged: pick from the top 10 unjudged BM25 results
 TRAIN_MAX_TOKENS = 128
 MINI_BATCH = 32  # 3.2 GB peak; 64 needed 5.8 GB, too close to what the shared GPU leaves
 
 
-def build_pairs(variant: str, seed: int, locale: str = "us", fold: str | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
+def build_pairs(
+    variant: str, seed: int, locale: str = "us", fold: str | None = None
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Returns (triples, pairs) with query text and product text columns."""
     queries, qrels = load_split("train", locale)
     if fold:
@@ -77,14 +83,18 @@ def build_pairs(variant: str, seed: int, locale: str = "us", fold: str | None = 
     elif variant == "judged_i":
         neg = (
             qrels.filter(pl.col("esci_label") == "I")
-            .with_columns(pl.Series("r", rng.random(qrels.filter(pl.col("esci_label") == "I").height)))
+            .with_columns(
+                pl.Series("r", rng.random(qrels.filter(pl.col("esci_label") == "I").height))
+            )
             .sort("query_id", "r")
             .select("query_id", pl.col("product_id").alias("neg_id"))
         )
     elif variant == "bm25_i":
         bm25 = load_run("bm25", "train", locale)
         i_lab = qrels.filter(pl.col("esci_label") == "I").select("query_id", "product_id")
-        ranked = i_lab.join(bm25.select("query_id", "product_id", "rank"), on=["query_id", "product_id"], how="left")
+        ranked = i_lab.join(
+            bm25.select("query_id", "product_id", "rank"), on=["query_id", "product_id"], how="left"
+        )
         neg = (
             ranked.with_columns(pl.col("rank").fill_null(10_000))
             .sort("query_id", "rank", "product_id")
@@ -94,12 +104,18 @@ def build_pairs(variant: str, seed: int, locale: str = "us", fold: str | None = 
         )
     elif variant == "bm25_unjudged":
         bm25 = load_run("bm25", "train", locale, k=200)
-        unj = bm25.join(qrels.select("query_id", "product_id"), on=["query_id", "product_id"], how="anti")
-        top = unj.sort("query_id", "rank").with_columns(
-            pl.int_range(pl.len()).over("query_id").alias("i")
-        ).filter(pl.col("i") < UNJUDGED_MAX_RANK)
-        neg = top.with_columns(pl.Series("r", rng.random(top.height))).sort("query_id", "r").select(
-            "query_id", pl.col("product_id").alias("neg_id")
+        unj = bm25.join(
+            qrels.select("query_id", "product_id"), on=["query_id", "product_id"], how="anti"
+        )
+        top = (
+            unj.sort("query_id", "rank")
+            .with_columns(pl.int_range(pl.len()).over("query_id").alias("i"))
+            .filter(pl.col("i") < UNJUDGED_MAX_RANK)
+        )
+        neg = (
+            top.with_columns(pl.Series("r", rng.random(top.height)))
+            .sort("query_id", "r")
+            .select("query_id", pl.col("product_id").alias("neg_id"))
         )
     else:
         raise ValueError(f"unknown variant {variant!r}")
@@ -138,7 +154,9 @@ def train(
     triples, pairs = build_pairs(variant, seed, locale, fold)
     datasets = {}
     if triples.height:
-        datasets["triples"] = Dataset.from_polars(triples.sample(fraction=1.0, shuffle=True, seed=seed))
+        datasets["triples"] = Dataset.from_polars(
+            triples.sample(fraction=1.0, shuffle=True, seed=seed)
+        )
     if pairs.height:
         datasets["pairs"] = Dataset.from_polars(pairs.sample(fraction=1.0, shuffle=True, seed=seed))
     print({k: len(v) for k, v in datasets.items()})
@@ -203,9 +221,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--epochs", type=float, default=1.0)
     p.add_argument("--locale", default="us")
-    p.add_argument("--fold", choices=["A", "B"], default=None, help="train on one half of train queries")
+    p.add_argument(
+        "--fold", choices=["A", "B"], default=None, help="train on one half of train queries"
+    )
     args = p.parse_args(argv)
-    train(args.variant, args.seed, batch_size=args.batch_size, lr=args.lr, epochs=args.epochs, locale=args.locale, fold=args.fold)
+    train(
+        args.variant,
+        args.seed,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        epochs=args.epochs,
+        locale=args.locale,
+        fold=args.fold,
+    )
     return 0
 
 

@@ -56,7 +56,9 @@ LOGIT_COLS = [f"logit_{c}" for c in CLASSES]
 def stack_slice_ids(locale: str = "us") -> set[int]:
     queries, _ = load_split("train", locale)
     ids = np.sort(queries["query_id"].to_numpy())
-    pick = np.random.default_rng(STACK_SEED).choice(ids, size=round(STACK_FRAC * ids.size), replace=False)
+    pick = np.random.default_rng(STACK_SEED).choice(
+        ids, size=round(STACK_FRAC * ids.size), replace=False
+    )
     return set(pick.tolist())
 
 
@@ -68,16 +70,21 @@ def make_loss(device: str = "cuda"):
     def loss_fn(out: dict[str, torch.Tensor], b: pl.DataFrame) -> torch.Tensor:
         labels = b["esci_label"].to_list()
         mask = torch.tensor([lab is not None for lab in labels], device=device)
-        y = torch.tensor([CLASS_ID.get(lab, 0) if lab is not None else 0 for lab in labels], device=device)
+        y = torch.tensor(
+            [CLASS_ID.get(lab, 0) if lab is not None else 0 for lab in labels], device=device
+        )
         ce = F.cross_entropy(out["cls"].float(), y, reduction="none")
         ce = (ce * mask).sum() / mask.sum().clamp(min=1)
         t = torch.tensor(b.select(LOGIT_COLS).to_numpy(), device=device, dtype=torch.float32)
-        kd = F.kl_div(
-            F.log_softmax(out["kd"].float() / TEMPERATURE, -1),
-            F.log_softmax(t / TEMPERATURE, -1),
-            log_target=True,
-            reduction="batchmean",
-        ) * TEMPERATURE**2
+        kd = (
+            F.kl_div(
+                F.log_softmax(out["kd"].float() / TEMPERATURE, -1),
+                F.log_softmax(t / TEMPERATURE, -1),
+                log_target=True,
+                reduction="batchmean",
+            )
+            * TEMPERATURE**2
+        )
         return ce + KD_WEIGHT * kd
 
     return loss_fn
@@ -88,7 +95,11 @@ def training_rows(locale: str) -> pl.DataFrame:
     _, qrels = load_split("train", locale)
     held = stack_slice_ids(locale)
     teacher = teacher.filter(~pl.col("query_id").is_in(list(held)))
-    return teacher.join(qrels.select("query_id", "product_id", "esci_label"), on=["query_id", "product_id"], how="left")
+    return teacher.join(
+        qrels.select("query_id", "product_id", "esci_label"),
+        on=["query_id", "product_id"],
+        how="left",
+    )
 
 
 def cmd_train(seeds: list[int], locale: str) -> None:
@@ -104,7 +115,18 @@ def cmd_train(seeds: list[int], locale: str) -> None:
             model, tok, data, rows, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=EPOCHS,
             seed=seed, loss_fn=make_loss(),
         )  # fmt: skip
-        model.save(student_dir(seed), {"max_len": MAX_LEN, "batch": BATCH, "lr": LR, "epochs": EPOCHS, "seed": seed, "kd_weight": KD_WEIGHT, **info})
+        model.save(
+            student_dir(seed),
+            {
+                "max_len": MAX_LEN,
+                "batch": BATCH,
+                "lr": LR,
+                "epochs": EPOCHS,
+                "seed": seed,
+                "kd_weight": KD_WEIGHT,
+                **info,
+            },
+        )
         print("saved student", seed, info)
 
 

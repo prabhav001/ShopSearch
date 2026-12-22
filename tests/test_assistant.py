@@ -77,7 +77,9 @@ def test_check_answer_rules():
     cards = list(CATALOGUE.values())
     ok = check_answer("The Acme trail running shoes in black [B000000000] are light.", cards)
     assert ok.ok and ok.n_attributes == 2
-    bad = check_answer("The Peak boots [B000000000] are great.", cards)  # Peak is another card's brand
+    bad = check_answer(
+        "The Peak boots [B000000000] are great.", cards
+    )  # Peak is another card's brand
     assert not bad.ok and bad.unsupported[0]["kind"] == "brand"
     assert not check_answer("Buy these shoes.", cards).ok  # no citation, no abstention
 

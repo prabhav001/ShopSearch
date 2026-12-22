@@ -58,7 +58,10 @@ def training_rows(df: pl.DataFrame, rows: str) -> pl.DataFrame:
     else:
         raise ValueError(rows)
     return d.with_columns(
-        pl.col("esci_label").fill_null("I").replace_strict(LABEL_INT, return_dtype=pl.Int32).alias("y")
+        pl.col("esci_label")
+        .fill_null("I")
+        .replace_strict(LABEL_INT, return_dtype=pl.Int32)
+        .alias("y")
     ).sort("query_id", "product_id")
 
 
@@ -66,7 +69,9 @@ def groups(d: pl.DataFrame) -> np.ndarray:
     return d.group_by("query_id", maintain_order=True).len()["len"].to_numpy()
 
 
-def fit(train: pl.DataFrame, rows: str, seed: int, extra: list[str] | None = None) -> lgb.LGBMRanker:
+def fit(
+    train: pl.DataFrame, rows: str, seed: int, extra: list[str] | None = None
+) -> lgb.LGBMRanker:
     feats = FEATURES + (extra or [])
     d = training_rows(train, rows)
     qids = np.sort(d["query_id"].unique().to_numpy())
@@ -86,7 +91,9 @@ def fit(train: pl.DataFrame, rows: str, seed: int, extra: list[str] | None = Non
     return model
 
 
-def predict(model: lgb.LGBMRanker, df: pl.DataFrame, extra: list[str] | None = None) -> pl.DataFrame:
+def predict(
+    model: lgb.LGBMRanker, df: pl.DataFrame, extra: list[str] | None = None
+) -> pl.DataFrame:
     x = df.select(FEATURES + (extra or [])).to_numpy()
     return df.select("query_id", "product_id", "is_candidate", "esci_label").with_columns(
         pl.Series("score", model.predict(x, num_iteration=model.best_iteration_))
@@ -100,7 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--locale", default="us")
     p.add_argument("--extra", nargs="*", default=[], help="extra feature columns (e.g. student)")
     p.add_argument("--name", default=None)
-    p.add_argument("--train-features", default="train", help="train (in-sample dense) or train_cf (cross-fitted)")
+    p.add_argument(
+        "--train-features",
+        default="train",
+        help="train (in-sample dense) or train_cf (cross-fitted)",
+    )
     args = p.parse_args(argv)
     name = args.name or f"lgbm_{args.rows}"
 
@@ -112,10 +123,17 @@ def main(argv: list[str] | None = None) -> int:
         from shopsearch.retrieval.common import runs_dir
 
         seed0 = args.seeds[0]
-        ext = {sp: pl.read_parquet(runs_dir(args.locale) / f"student_s{seed0}_{sp}.parquet").select("query_id", "product_id", *args.extra) for sp in ("train", "val")}
+        ext = {
+            sp: pl.read_parquet(runs_dir(args.locale) / f"student_s{seed0}_{sp}.parquet").select(
+                "query_id", "product_id", *args.extra
+            )
+            for sp in ("train", "val")
+        }
         train = train.join(ext["train"], on=["query_id", "product_id"], how="inner")
         val = val.join(ext["val"], on=["query_id", "product_id"], how="left")
-        print(f"stack: {train['query_id'].n_unique():,} train queries (stack slice), student seed {seed0}")
+        print(
+            f"stack: {train['query_id'].n_unique():,} train queries (stack slice), student seed {seed0}"
+        )
     _, qrels = load_split("val", args.locale)
 
     base = per_query(val.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score")), qrels)
@@ -125,7 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     for seed in args.seeds:
         model = fit(train, args.rows, seed, args.extra)
-        model.booster_.save_model(str(out_dir / f"seed{seed}.txt"), num_iteration=model.best_iteration_)
+        model.booster_.save_model(
+            str(out_dir / f"seed{seed}.txt"), num_iteration=model.best_iteration_
+        )
         scored = predict(model, val, args.extra)
         scored.write_parquet(out_dir / f"val_scores_seed{seed}.parquet")
         s = per_query(scored, qrels)
@@ -136,7 +156,9 @@ def main(argv: list[str] | None = None) -> int:
             zip(FEATURES + args.extra, model.booster_.feature_importance("gain"), strict=True),
             key=lambda t: -t[1],
         )
-        (out_dir / f"importance_seed{seed}.json").write_text(json.dumps([(f, float(g)) for f, g in imp], indent=1))
+        (out_dir / f"importance_seed{seed}.json").write_text(
+            json.dumps([(f, float(g)) for f, g in imp], indent=1)
+        )
     return 0
 
 

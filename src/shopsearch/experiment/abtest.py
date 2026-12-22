@@ -144,7 +144,12 @@ def team_draft(la: list[str], lb: list[str], rng) -> tuple[list[str], list[int]]
 
 
 def interleave_moments(
-    lc: dict[int, list[str]], lt: dict[int, list[str]], qids: list[int], alpha: dict, rng, draws: int = 20
+    lc: dict[int, list[str]],
+    lt: dict[int, list[str]],
+    qids: list[int],
+    alpha: dict,
+    rng,
+    draws: int = 20,
 ) -> tuple[float, float, np.ndarray, np.ndarray]:
     """Mean and variance per user of d = credited(treatment) - credited(control).
 
@@ -166,7 +171,9 @@ def interleave_moments(
     return float(mu), float(var), probs, sign
 
 
-def interleaving_outcomes(probs: np.ndarray, sign: np.ndarray, n: int, rng) -> dict[str, np.ndarray]:
+def interleaving_outcomes(
+    probs: np.ndarray, sign: np.ndarray, n: int, rng
+) -> dict[str, np.ndarray]:
     """Per-user outcomes for n simulated users: credited-click difference and preference
     (+1 treatment wins, -1 control wins, 0 tie)."""
     nq, nd, _ = probs.shape
@@ -177,7 +184,9 @@ def interleaving_outcomes(probs: np.ndarray, sign: np.ndarray, n: int, rng) -> d
     return {"credited clicks": d, "preference": np.sign(d)}
 
 
-def simulate_interleaving(probs: np.ndarray, sign: np.ndarray, n: int, n_tests: int, rng, outcome: str) -> float:
+def simulate_interleaving(
+    probs: np.ndarray, sign: np.ndarray, n: int, n_tests: int, rng, outcome: str
+) -> float:
     rej = 0
     for _ in range(n_tests):
         d = interleaving_outcomes(probs, sign, n, rng)[outcome]
@@ -188,8 +197,12 @@ def simulate_interleaving(probs: np.ndarray, sign: np.ndarray, n: int, n_tests: 
 
 
 def run(
-    control: pl.DataFrame, treatment: pl.DataFrame, qrels: pl.DataFrame, traffic_per_arm: int = 50_000,
-    n_tests: int = 400, seed: int = 0,
+    control: pl.DataFrame,
+    treatment: pl.DataFrame,
+    qrels: pl.DataFrame,
+    traffic_per_arm: int = 50_000,
+    n_tests: int = 400,
+    seed: int = 0,
 ) -> tuple[pl.DataFrame, pl.DataFrame, dict]:
     rng = np.random.default_rng(seed)
     qids = sorted(qrels["query_id"].unique().to_list())
@@ -201,7 +214,11 @@ def run(
     for m in ("clicks@3", "any click"):
         n = ab_sample_size(mc[m], mt[m])
         mde = Z * np.sqrt((mc[m][1] + mt[m][1]) / traffic_per_arm)
-        power = simulate_ab(a_c, a_t, int(np.ceil(n)), n_tests, rng)[m] if np.isfinite(n) and n < 2e6 else float("nan")
+        power = (
+            simulate_ab(a_c, a_t, int(np.ceil(n)), n_tests, rng)[m]
+            if np.isfinite(n) and n < 2e6
+            else float("nan")
+        )
         rows.append(
             {
                 "metric": m,
@@ -219,8 +236,16 @@ def run(
     mu, var, probs, sign = interleave_moments(lc, lt, qids, alpha, rng)
     big = interleaving_outcomes(probs, sign, 400_000, rng)  # moments of the preference outcome
     il_rows = [
-        {"design": "A/B, clicks@3 (users in both arms)", "users needed": rows[0]["total users"], "simulated power": rows[0]["simulated power at that n"]},
-        {"design": "A/B, any click (users in both arms)", "users needed": rows[1]["total users"], "simulated power": rows[1]["simulated power at that n"]},
+        {
+            "design": "A/B, clicks@3 (users in both arms)",
+            "users needed": rows[0]["total users"],
+            "simulated power": rows[0]["simulated power at that n"],
+        },
+        {
+            "design": "A/B, any click (users in both arms)",
+            "users needed": rows[1]["total users"],
+            "simulated power": rows[1]["simulated power at that n"],
+        },
     ]
     n_ils = {}
     for outcome, (m_, v_) in {
@@ -229,8 +254,18 @@ def run(
     }.items():
         n_il = Z**2 * v_ / m_**2 if m_ != 0 else float("inf")
         n_ils[outcome] = n_il
-        power_il = simulate_interleaving(probs, sign, int(np.ceil(n_il)), n_tests, rng, outcome) if n_il < 2e6 else float("nan")
-        il_rows.append({"design": f"team-draft interleaving, {outcome}", "users needed": int(np.ceil(n_il)), "simulated power": round(power_il, 3)})
+        power_il = (
+            simulate_interleaving(probs, sign, int(np.ceil(n_il)), n_tests, rng, outcome)
+            if n_il < 2e6
+            else float("nan")
+        )
+        il_rows.append(
+            {
+                "design": f"team-draft interleaving, {outcome}",
+                "users needed": int(np.ceil(n_il)),
+                "simulated power": round(power_il, 3),
+            }
+        )
     il = pl.DataFrame(il_rows)
     best_ab = min(r["total users"] for r in rows if r["total users"])
     best_il = min(n_ils.values())
@@ -251,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--treatment", required=True)
     p.add_argument("--treatment-col", default="score")
     p.add_argument("--split", default="val")
-    p.add_argument("--features", default=None, help="features parquet for is_candidate (if scores lack it)")
+    p.add_argument(
+        "--features", default=None, help="features parquet for is_candidate (if scores lack it)"
+    )
     p.add_argument("--traffic", type=int, default=50_000)
     p.add_argument("--tests", type=int, default=400)
     p.add_argument("--out", default=None)
@@ -265,13 +302,24 @@ def main(argv: list[str] | None = None) -> int:
             df = df.join(f, on=["query_id", "product_id"])
         return df.rename({col: "score"}) if col != "score" else df
 
-    ab, il, info = run(load(args.control, args.control_col), load(args.treatment, args.treatment_col), qrels, args.traffic, args.tests)
-    md = "\n".join([
-        to_markdown(ab), "", to_markdown(il), "",
-        f"Interleaving needs {info['reduction_vs_best_ab']:.1f}x fewer users than the better A/B metric. "
-        f"Treatment wins minus losses per interleaved user: {info['treatment_win_minus_loss']:.4f}; ties: {info['tie_share']:.1%}. "
-        f"Queries: {info['n_queries']:,}.",
-    ])
+    ab, il, info = run(
+        load(args.control, args.control_col),
+        load(args.treatment, args.treatment_col),
+        qrels,
+        args.traffic,
+        args.tests,
+    )
+    md = "\n".join(
+        [
+            to_markdown(ab),
+            "",
+            to_markdown(il),
+            "",
+            f"Interleaving needs {info['reduction_vs_best_ab']:.1f}x fewer users than the better A/B metric. "
+            f"Treatment wins minus losses per interleaved user: {info['treatment_win_minus_loss']:.4f}; ties: {info['tie_share']:.1%}. "
+            f"Queries: {info['n_queries']:,}.",
+        ]
+    )
     print(md)
     if args.out:
         open(args.out, "w", encoding="utf-8").write(md + "\n")

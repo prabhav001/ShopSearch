@@ -49,7 +49,9 @@ class Config:
     student_int8: bool = os.environ.get("SHOPSEARCH_STUDENT_INT8", "0") == "1"
     device: str = os.environ.get("SHOPSEARCH_DEVICE", "cpu")
     # The student alone may run on the GPU while retrieval and features stay on the CPU (D24).
-    student_device: str = os.environ.get("SHOPSEARCH_STUDENT_DEVICE", os.environ.get("SHOPSEARCH_DEVICE", "cpu"))
+    student_device: str = os.environ.get(
+        "SHOPSEARCH_STUDENT_DEVICE", os.environ.get("SHOPSEARCH_DEVICE", "cpu")
+    )
     threads: int = int(os.environ.get("SHOPSEARCH_THREADS", "8"))
 
 
@@ -82,7 +84,9 @@ class Pipeline:
         self.bm25 = BM25Retriever.load(locale=cfg.locale)
         self.product_ids = self.bm25.product_ids
         self.features = FeatureBuilder.load(cfg.dense, cfg.locale)
-        cards = load_corpus(cfg.locale, ["product_id", "title", "brand", "color", "bullets", "text"])
+        cards = load_corpus(
+            cfg.locale, ["product_id", "title", "brand", "color", "bullets", "text"]
+        )
         self.cards = cards
         # Every ranker whose files exist is loaded, so one process can serve (and benchmark) all.
         self.boosters = {}
@@ -93,9 +97,13 @@ class Pipeline:
         if (models_dir() / cfg.student / "model.pt").exists():
             from shopsearch.ranking.crossenc import PairModel, load_tokenizer
 
-            self.student, smeta = PairModel.load(models_dir() / cfg.student, device=cfg.student_device)
+            self.student, smeta = PairModel.load(
+                models_dir() / cfg.student, device=cfg.student_device
+            )
             if cfg.student_int8 and cfg.student_device == "cpu":
-                self.student = torch.ao.quantization.quantize_dynamic(self.student, {torch.nn.Linear}, dtype=torch.qint8)
+                self.student = torch.ao.quantization.quantize_dynamic(
+                    self.student, {torch.nn.Linear}, dtype=torch.qint8
+                )
             self.student_tok = load_tokenizer(smeta["base"])
             self.texts = cards["text"].to_list()
         if cfg.ranker in ("lgbm", "stack") and cfg.ranker not in self.boosters:
@@ -108,7 +116,13 @@ class Pipeline:
     def _student_scores(self, query: str, rows: np.ndarray) -> np.ndarray:
         from shopsearch.ranking.crossenc import expected_gain, tokenize
 
-        enc = tokenize(self.student_tok, [query] * len(rows), [self.texts[r] or "" for r in rows], self.cfg.student_max_len, self.cfg.student_device)
+        enc = tokenize(
+            self.student_tok,
+            [query] * len(rows),
+            [self.texts[r] or "" for r in rows],
+            self.cfg.student_max_len,
+            self.cfg.student_device,
+        )
         with torch.inference_mode():
             if self.cfg.student_device == "cuda":
                 with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -122,7 +136,9 @@ class Pipeline:
         t = {}
         t0 = time.perf_counter()
         with torch.inference_mode():
-            q = self.encoder.encode([query], prompt=self.prompt, normalize_embeddings=True, convert_to_numpy=True).astype(np.float32)
+            q = self.encoder.encode(
+                [query], prompt=self.prompt, normalize_embeddings=True, convert_to_numpy=True
+            ).astype(np.float32)
         t["encode"] = time.perf_counter()
         b_idx, _ = self.bm25.search([query], k=DEPTH)
         t["bm25"] = time.perf_counter()
@@ -131,8 +147,22 @@ class Pipeline:
         b_rows, a_rows = b_idx[0][b_idx[0] >= 0], a_idx[0][a_idx[0] >= 0]
         schema = {"query_id": pl.Int64, "product_id": pl.String, "rank": pl.Int32}
         # Explicit schema: a query with no BM25 match must still give a typed (empty) list.
-        bm = pl.DataFrame({"query_id": np.zeros(len(b_rows), dtype=np.int64), "product_id": self.product_ids[b_rows].tolist(), "rank": np.arange(1, len(b_rows) + 1, dtype=np.int32)}, schema=schema)
-        de = pl.DataFrame({"query_id": np.zeros(len(a_rows), dtype=np.int64), "product_id": self.product_ids[a_rows].tolist(), "rank": np.arange(1, len(a_rows) + 1, dtype=np.int32)}, schema=schema)
+        bm = pl.DataFrame(
+            {
+                "query_id": np.zeros(len(b_rows), dtype=np.int64),
+                "product_id": self.product_ids[b_rows].tolist(),
+                "rank": np.arange(1, len(b_rows) + 1, dtype=np.int32),
+            },
+            schema=schema,
+        )
+        de = pl.DataFrame(
+            {
+                "query_id": np.zeros(len(a_rows), dtype=np.int64),
+                "product_id": self.product_ids[a_rows].tolist(),
+                "rank": np.arange(1, len(a_rows) + 1, dtype=np.int32),
+            },
+            schema=schema,
+        )
         cands = fuse_lists(bm, de, n=N_CANDIDATES)
         t["fusion"] = time.perf_counter()
         pids = cands["product_id"].to_list()
@@ -140,7 +170,9 @@ class Pipeline:
             self.n_requests += 1
             return Result([], {s: 0.0 for s in STAGES}, 0)
         ranks = cands.select("rank_bm25", "rank_dense", "rank_rrf").to_numpy()
-        rows = np.fromiter((self.features.pid_to_row[p] for p in pids), dtype=np.int64, count=len(pids))
+        rows = np.fromiter(
+            (self.features.pid_to_row[p] for p in pids), dtype=np.int64, count=len(pids)
+        )
         x = None
         if ranker in ("lgbm", "stack", "cascade"):
             x = self.features.for_query(query, q[0], pids, ranks)

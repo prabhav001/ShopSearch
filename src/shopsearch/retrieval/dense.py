@@ -23,9 +23,13 @@ from shopsearch.data import load_split
 from shopsearch.retrieval.common import indexes_dir, load_corpus, save_run, topk_to_run
 
 # BGE v1.5 retrieval instruction for short queries (from the model card); products get none.
-QUERY_PROMPTS = {"BAAI/bge-small-en-v1.5": "Represent this sentence for searching relevant passages: "}
+QUERY_PROMPTS = {
+    "BAAI/bge-small-en-v1.5": "Represent this sentence for searching relevant passages: "
+}
 DEFAULT_PROMPT = "Represent this sentence for searching relevant passages: "
-DOC_MAX_TOKENS = 256  # product text is capped at 2,000 characters; 256 tokens covers most titles+bullets
+DOC_MAX_TOKENS = (
+    256  # product text is capped at 2,000 characters; 256 tokens covers most titles+bullets
+)
 
 
 def load_encoder(model: str, device: str | None = None) -> SentenceTransformer:
@@ -59,7 +63,11 @@ def encode_corpus(enc: SentenceTransformer, texts: list[str], bs: int = 256) -> 
 
 
 def exact_search(
-    q: np.ndarray, docs: np.ndarray | torch.Tensor, k: int, chunk: int = 256, device: str | None = None
+    q: np.ndarray,
+    docs: np.ndarray | torch.Tensor,
+    k: int,
+    chunk: int = 256,
+    device: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Top-k inner product, exact. Uses the GPU when available."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -86,7 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--device", default=None, help="cuda or cpu (default: cuda if available)")
     p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
     args = p.parse_args(argv)
-    prompt = args.prompt if args.prompt is not None else QUERY_PROMPTS.get(args.model, DEFAULT_PROMPT)
+    prompt = (
+        args.prompt if args.prompt is not None else QUERY_PROMPTS.get(args.model, DEFAULT_PROMPT)
+    )
 
     from shopsearch.gpu import limit_gpu_memory
 
