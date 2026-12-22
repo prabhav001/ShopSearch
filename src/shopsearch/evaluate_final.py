@@ -160,7 +160,7 @@ def report(locale: str = "us", latency_path: str | None = None) -> None:
             row[m] = bootstrap_ci(avg[m]).fmt()
             if len(mats) > 1:
                 row[m] += f" (seeds {min(np.mean(x[m]) for x in mats):.4f}-{max(np.mean(x[m]) for x in mats):.4f})"
-        row["p95 latency ms (CPU)"] = latency.get(name, "-")
+        row["p95 latency ms"] = latency.get(name, "-")
         rk_rows.append(row)
     md += ["## Ranking the 100 hybrid candidates", "",
            "Funnel: nDCG@10 over the re-ranked top 100, unjudged products count as irrelevant (a lower bound). "
@@ -178,9 +178,9 @@ def report(locale: str = "us", latency_path: str | None = None) -> None:
     bm25_run = load_run("bm25", "test", locale)
     bm25_ndcg = ndcg_per_query(bm25_run, qrels, k=10)["ndcg"].to_numpy()
     hyb_r100 = ret["Hybrid (BM25 + fine-tuned)"]["R@100 E"]
-    funnel = [{"system": "BM25, no re-ranking", "Recall@100 E": bootstrap_ci(ret["BM25"]["R@100 E"]).fmt(), "nDCG@10": bootstrap_ci(bm25_ndcg).fmt(), "p95 ms (CPU)": latency.get("BM25, no re-ranking", "-")}]
+    funnel = [{"system": "BM25, no re-ranking", "Recall@100 E": bootstrap_ci(ret["BM25"]["R@100 E"]).fmt(), "nDCG@10": bootstrap_ci(bm25_ndcg).fmt(), "p95 ms": latency.get("BM25, no re-ranking", "-")}]
     for name in names:
-        funnel.append({"system": name, "Recall@100 E": bootstrap_ci(hyb_r100).fmt(), "nDCG@10": bootstrap_ci(per[name]["nDCG@10 funnel"]).fmt(), "p95 ms (CPU)": latency.get(name, "-")})
+        funnel.append({"system": name, "Recall@100 E": bootstrap_ci(hyb_r100).fmt(), "nDCG@10": bootstrap_ci(per[name]["nDCG@10 funnel"]).fmt(), "p95 ms": latency.get(name, "-")})
     md += ["## The whole funnel", "", to_markdown(pl.DataFrame(funnel)), ""]
 
     # Breakdowns

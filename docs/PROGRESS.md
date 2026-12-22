@@ -17,7 +17,7 @@ Guide* (claude.ai doc, 2026-12-07). Numbers here are validation numbers unless m
 | 3c | Distilled multi-task student, cascade, stack | done |
 | 4 | FastAPI service, per-stage latency budget, load test | done |
 | 5 | Simulated A/B test, power analysis, team-draft interleaving | done (test) |
-| 6 | Grounded shopping assistant + evaluation on human labels | running (200 requests) |
+| 6 | Grounded shopping assistant + evaluation on human labels | done (200 test requests, 50 hand-checked) |
 | 7 | Final evaluation on test, breakdowns, failure cases, README | done |
 
 ## Machine
@@ -255,6 +255,20 @@ Each entry: what was decided, why, and what would change the decision.
   2026-12-22 23:3x). The report was regenerated afterwards only to add rows already defined
   on val (cascade) and fix labels; no model or setting changed after seeing test numbers.
 
+- **D27 Assistant prompts v2: numbered cards, the model cites [n], code maps n to the product
+  id.** Why, measured on the first 17 requests with v1: the 1.5B model wrote product titles in
+  brackets instead of 10-character ids, so 8 of 17 answers had no valid citation and fell back.
+  Short numbers are what small models copy reliably (as in RAG citation); the user still sees
+  product ids, and an out-of-range number counts as an invalid citation. Also: a worked example
+  in the prompt was copied verbatim into answers ("the Zephyr Light ... is also waterproof"),
+  so the prompt now gives a format line with placeholders instead of an example sentence; and
+  planned queries that add constraint words are dropped by the same code filter as D25.
+- **D28 Report the hand check's 24% free-text slip rate as the assistant's main limitation
+  rather than widen the checker on test.** Why: the checker vocabulary (colour, material,
+  brand) is what the guide specifies and was fixed before the run; changing it after reading
+  test answers would be tuning on test. The fixes (extractive answers, an entailment check, a
+  larger model) are listed for the next iteration, to be developed on val requests.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
@@ -343,7 +357,16 @@ Step 7.
 | + stack (student score as a LambdaMART feature) | 0.6876 | 0.4184 | 0.8734 | 79 ms (GPU student) |
 | Teacher on all 100 (offline) | 0.6876 | 0.4076 | 0.8767 | - |
 
-Test agrees with val on every ordering. Simulated A/B (LambdaMART vs cascade): 117,562 users
+Test agrees with val on every ordering.
+
+Step 6 (200 test requests, local Qwen2.5-1.5B): citation validity 99.0% first attempt / 100%
+final; unsupported colour-material-brand 2.5% / 0%; recommendation precision 36.9% (76.2% of
+judged cited products are E); correct abstention 50.9%, false abstention 64.3%; 91.5% ok first
+time, 5.5% regenerated, 3.0% fallback; 2.5 s p50 / 12.8 s p95. Hand check of 50 answers: 12
+contain a free-text claim the card does not support (results/step6_handcheck_us.md).
+
+Step 4 load test (one worker): LambdaMART on CPU p95 59 ms up to 20 rps, saturates ~20 rps;
+served cascade (student on GPU) p95 63 ms up to 10 rps, saturates ~16 rps; 0 errors. Simulated A/B (LambdaMART vs cascade): 117,562 users
 for 80% power on clicks@3 (+2.0%), team-draft interleaving 45,228 (2.6x fewer).
 
 ## Work log
@@ -366,6 +389,8 @@ for 80% power on clicks@3 (+2.0%), team-draft interleaving 45,228 (2.6x fewer).
 - 2026-12-22 22:43-23:18: cross-fitting (2 fold bi-encoders); cross-fitted LambdaMART (D20)
   and stack; latency benchmarks (D22-D24); test runs, features and scores; final report once
   (D26); A/B on test; failure analysis (results/step7_failures_us.md).
-- 2026-12-22 23:47: assistant requests v1 rejected after spot check (D25); v2 built; run.
+- 2026-12-22 23:47: assistant requests v1 rejected after spot check (D25); v2 built.
+- 2026-12-22 23:59: assistant run stopped after 17 requests (D27); prompts v2; 200-request run
+  2026-12-23 00:02-00:20; hand check of 50 answers (D28); load tests; README completed.
 - 2026-12-22: Steps 4-5 code written (pipeline, FastAPI app, A/B + interleaving simulator) and
   unit-tested; FAISS comparison running on the fine-tuned embeddings.

@@ -23,7 +23,7 @@
 
 Funnel: nDCG@10 over the re-ranked top 100, unjudged products count as irrelevant (a lower bound). Task 1: re-rank each query's ~20 judged products (the published protocol; random order scores 0.747).
 
-| system | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 | p95 latency ms (CPU) |
+| system | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 | p95 latency ms |
 |---|---|---|---|---|
 | Hybrid, no re-ranking | 0.3749 [0.3687, 0.3813] | 0.8395 [0.8363, 0.8427] | 0.7244 [0.7200, 0.7288] | 40 (CPU) |
 | Hybrid + LambdaMART | 0.4024 [0.3962, 0.4089] (seeds 0.4011-0.4034) | 0.8626 [0.8597, 0.8655] (seeds 0.8622-0.8631) | 0.7667 [0.7626, 0.7707] (seeds 0.7658-0.7674) | 55 (CPU) |
@@ -49,7 +49,7 @@ Each stage against the previous row:
 
 ## The whole funnel
 
-| system | Recall@100 E | nDCG@10 | p95 ms (CPU) |
+| system | Recall@100 E | nDCG@10 | p95 ms |
 |---|---|---|---|
 | BM25, no re-ranking | 0.5814 [0.5739, 0.5891] | 0.3189 [0.3128, 0.3251] | - |
 | Hybrid, no re-ranking | 0.6876 [0.6806, 0.6945] | 0.3749 [0.3687, 0.3813] | 40 (CPU) |
