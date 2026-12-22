@@ -72,7 +72,7 @@ def cmd_score(splits: list[str], locale: str) -> None:
     tok = load_tokenizer(meta["base"])
     products = load_corpus(locale)
     for split in splits:
-        queries, _ = load_split(split, locale)
+        queries, _ = load_split(split, locale, allow_test=split == "test")
         pairs = pairs_to_score(split, locale)
         logits = score_pairs(model, tok, PairData(queries, products), pairs, max_len=meta["max_len"], batch_size=256)["cls"]
         out = pairs.with_columns([pl.Series(f"logit_{c}", logits[:, i]) for i, c in enumerate(CLASSES)])

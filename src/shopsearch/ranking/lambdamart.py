@@ -100,18 +100,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--locale", default="us")
     p.add_argument("--extra", nargs="*", default=[], help="extra feature columns (e.g. student)")
     p.add_argument("--name", default=None)
+    p.add_argument("--train-features", default="train", help="train (in-sample dense) or train_cf (cross-fitted)")
     args = p.parse_args(argv)
     name = args.name or f"lgbm_{args.rows}"
 
-    train = pl.read_parquet(features_path("train", args.locale))
+    train = pl.read_parquet(features_path(args.train_features, args.locale))
     val = pl.read_parquet(features_path("val", args.locale))
     if args.extra:
-        for split_df_name in ("train", "val"):
-            ext = pl.read_parquet(features_path(f"{split_df_name}_extra", args.locale))
-            if split_df_name == "train":
-                train = train.join(ext, on=["query_id", "product_id"], how="left")
-            else:
-                val = val.join(ext, on=["query_id", "product_id"], how="left")
+        # Stack: student scores as extra features; train only on the stack slice of train
+        # queries, which the student never saw (scores are out-of-sample, as on val/test).
+        from shopsearch.retrieval.common import runs_dir
+
+        seed0 = args.seeds[0]
+        ext = {sp: pl.read_parquet(runs_dir(args.locale) / f"student_s{seed0}_{sp}.parquet").select("query_id", "product_id", *args.extra) for sp in ("train", "val")}
+        train = train.join(ext["train"], on=["query_id", "product_id"], how="inner")
+        val = val.join(ext["val"], on=["query_id", "product_id"], how="left")
+        print(f"stack: {train['query_id'].n_unique():,} train queries (stack slice), student seed {seed0}")
     _, qrels = load_split("val", args.locale)
 
     base = per_query(val.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score")), qrels)

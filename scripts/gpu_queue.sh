@@ -1,17 +1,49 @@
 #!/usr/bin/env bash
-# One GPU job at a time (the GPU is shared with another workload; concurrent jobs page or crash).
+# One GPU job at a time (the GPU is shared with another workload; concurrent jobs page or stall).
 # Usage: bash scripts/gpu_queue.sh <step> [<step> ...]   (steps run in order; log: logs/queue.log)
+# Watchdog: a step whose log file has not changed for STALL_SECONDS is killed (process tree) and
+# recorded as stalled; the queue moves on.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONUTF8=1 HF_HUB_DISABLE_PROGRESS_BARS=1 PYTHONUNBUFFERED=1
+export SHOPSEARCH_GPU_FRACTION=${SHOPSEARCH_GPU_FRACTION:-0.18}
+STALL_SECONDS=${STALL_SECONDS:-600}
 source .venv/Scripts/activate
 log() { echo "$(date '+%F %T') $*" >> logs/queue.log; }
+
+run_watched() {  # run_watched <logfile> <command...>
+  local logf=$1; shift
+  "$@" >> "$logf" 2>&1 &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 30
+    local age=$(( $(date +%s) - $(stat -c %Y "$logf") ))
+    if [ "$age" -gt "$STALL_SECONDS" ]; then
+      log "watchdog: $logf unchanged for ${age}s, killing"
+      taskkill //F //T //PID "$(cat /proc/$pid/winpid)" > /dev/null 2>&1
+      wait "$pid" 2>/dev/null
+      return 99
+    fi
+  done
+  wait "$pid"
+}
+
 for step in "$@"; do
   log "start $step"
   case "$step" in
-    teacher_smoke) python -m shopsearch.ranking.teacher train --frac 0.003 > logs/teacher_smoke.log 2>&1 ;;
-    teacher_train) python -m shopsearch.ranking.teacher train > logs/teacher_train.log 2>&1 ;;
-    screen_*) v=${step#screen_}; bash scripts/step2b_screen.sh "$v" 0 >> logs/step2b_screen.log 2>&1 ;;
+    teacher_train) : > logs/teacher_train.log; run_watched logs/teacher_train.log python -m shopsearch.ranking.teacher train ;;
+    teacher_score) : > logs/teacher_score.log; run_watched logs/teacher_score.log python -m shopsearch.ranking.teacher score --splits val train ;;
+    student_train) : > logs/student_train.log; run_watched logs/student_train.log python -m shopsearch.ranking.student train --seeds 0 1 2 ;;
+    student_score) : > logs/student_score.log; run_watched logs/student_score.log python -m shopsearch.ranking.student score --seeds 0 1 2 --splits val train ;;
+    screen_*)
+      v=${step#screen_}; seed=${SEED:-0}
+      if [ ! -f "models/biencoder_${v}_s${seed}/train_meta.json" ]; then
+        : > "logs/ft_${v}_s${seed}.log"
+        run_watched "logs/ft_${v}_s${seed}.log" python -m shopsearch.retrieval.finetune --variant "$v" --seed "$seed" || { log "end $step FAILED"; continue; }
+      fi
+      : > "logs/enc_${v}_s${seed}.log"
+      run_watched "logs/enc_${v}_s${seed}.log" python -m shopsearch.retrieval.dense --model "models/biencoder_${v}_s${seed}" --name "dense_ft_${v}_s${seed}" --splits ${SPLITS:-val} \
+        && python -m shopsearch.retrieval.fusion --runs bm25 "dense_ft_${v}_s${seed}" --name "hybrid_ft_${v}_s${seed}" --splits ${SPLITS:-val} >> "logs/enc_${v}_s${seed}.log" 2>&1 ;;
     *) log "unknown step $step"; continue ;;
   esac
   log "end $step exit=$?"

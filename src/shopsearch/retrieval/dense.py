@@ -59,10 +59,10 @@ def encode_corpus(enc: SentenceTransformer, texts: list[str], bs: int = 256) -> 
 
 
 def exact_search(
-    q: np.ndarray, docs: np.ndarray | torch.Tensor, k: int, chunk: int = 256
+    q: np.ndarray, docs: np.ndarray | torch.Tensor, k: int, chunk: int = 256, device: str | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Top-k inner product, exact. Uses the GPU when available."""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     d = docs if isinstance(docs, torch.Tensor) else torch.from_numpy(docs).to(device)
     d = d.half() if device == "cuda" else d
     idx_out, sc_out = [], []
@@ -83,13 +83,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--splits", nargs="+", default=["train", "val"])
     p.add_argument("--k", type=int, default=1000)
     p.add_argument("--prompt", default=None, help="query prompt; default: the model's own")
+    p.add_argument("--device", default=None, help="cuda or cpu (default: cuda if available)")
+    p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
     args = p.parse_args(argv)
     prompt = args.prompt if args.prompt is not None else QUERY_PROMPTS.get(args.model, DEFAULT_PROMPT)
 
+    from shopsearch.gpu import limit_gpu_memory
+
+    limit_gpu_memory()
     out = indexes_dir(args.locale) / args.name
     out.mkdir(parents=True, exist_ok=True)
     corpus = load_corpus(args.locale)
-    enc = load_encoder(args.model)
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    enc = load_encoder(args.model, device=device)
+    if device == "cpu":
+        enc.float()
     emb_path = out / "emb.npy"
     if emb_path.exists():
         emb = np.load(emb_path)
@@ -102,16 +110,16 @@ def main(argv: list[str] | None = None) -> int:
         (out / "meta.json").write_text(
             json.dumps({"model": args.model, "prompt": prompt, "doc_max_tokens": DOC_MAX_TOKENS})
         )
-    if torch.cuda.is_available():
+    if device == "cuda":
         torch.cuda.empty_cache()  # release the encoder's activation cache before the search
-    docs = torch.from_numpy(emb).to("cuda" if torch.cuda.is_available() else "cpu")
+    docs = torch.from_numpy(emb).to(device)
 
     pids = corpus["product_id"].to_numpy()
     for split in args.splits:
-        queries, _ = load_split(split, args.locale)
+        queries, _ = load_split(split, args.locale, allow_test=args.allow_test)
         t0 = time.perf_counter()
         q = encode_queries(enc, queries["query"].to_list(), prompt)
-        idx, sc = exact_search(q, docs, args.k)
+        idx, sc = exact_search(q, docs, args.k, device=device)
         run = topk_to_run(queries["query_id"].to_numpy(), idx, sc, pids)
         path = save_run(run, args.name, split, args.locale)
         print(f"{split}: {queries.height:,} queries in {time.perf_counter() - t0:.1f} s -> {path}")

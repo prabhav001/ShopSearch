@@ -103,11 +103,17 @@ def train_model(
     loss_fn,
     log_every: int = 200,
     device: str = "cuda",
+    grad_checkpointing: bool = True,
 ) -> dict:
     """Generic loop. rows: query_id, product_id and whatever loss_fn needs (it gets the batch
     frame and the head outputs). Returns timing info."""
+    from shopsearch.gpu import limit_gpu_memory
+
+    limit_gpu_memory()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
+    if grad_checkpointing:  # recompute activations in backward: far less memory, ~30% more time
+        model.encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.to(device).train()
     n = rows.height
     steps_per_epoch = math.ceil(n / batch_size)
@@ -144,7 +150,10 @@ def train_model(
                 print(f"step {step}/{total} loss {running / log_every:.4f} {el / step:.3f} s/step eta {(total - step) * el / step / 60:.0f} min", flush=True)
                 running = 0.0
     model.eval()
-    return {"steps": total, "train_seconds": round(time.perf_counter() - t0)}
+    if grad_checkpointing:
+        model.encoder.gradient_checkpointing_disable()
+    peak = torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else 0.0
+    return {"steps": total, "train_seconds": round(time.perf_counter() - t0), "peak_gpu_gb": round(peak, 2)}
 
 
 @torch.no_grad()
@@ -159,6 +168,9 @@ def score_pairs(
     device: str = "cuda",
 ) -> dict[str, np.ndarray]:
     """Logits of every head for every pair (sorted by text length for speed, then restored)."""
+    from shopsearch.gpu import limit_gpu_memory
+
+    limit_gpu_memory()
     model.eval()
     qs, ps = data.texts(pairs["query_id"].to_list(), pairs["product_id"].to_list())
     order = np.argsort([len(q) + len(p) for q, p in zip(qs, ps, strict=True)])

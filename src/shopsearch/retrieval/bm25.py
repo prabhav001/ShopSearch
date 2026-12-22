@@ -72,16 +72,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--locale", default="us")
     p.add_argument("--splits", nargs="+", default=["train", "val"])
     p.add_argument("--k", type=int, default=1000)
+    p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
+    p.add_argument("--reuse-index", action="store_true")
     args = p.parse_args(argv)
 
     corpus = load_corpus(args.locale)
     t0 = time.perf_counter()
-    retriever = BM25Retriever.build(corpus["text"].to_list(), corpus["product_id"].to_numpy())
-    print(f"indexed {corpus.height:,} products in {time.perf_counter() - t0:.0f} s")
-    retriever.save(locale=args.locale)
+    if args.reuse_index:
+        retriever = BM25Retriever.load(locale=args.locale)
+    else:
+        retriever = BM25Retriever.build(corpus["text"].to_list(), corpus["product_id"].to_numpy())
+        print(f"indexed {corpus.height:,} products in {time.perf_counter() - t0:.0f} s")
+        retriever.save(locale=args.locale)
 
     for split in args.splits:
-        queries, _ = load_split(split, args.locale)
+        queries, _ = load_split(split, args.locale, allow_test=args.allow_test)
         t0 = time.perf_counter()
         idx, scores = retriever.search(queries["query"].to_list(), k=args.k, n_threads=-1)
         dt = time.perf_counter() - t0

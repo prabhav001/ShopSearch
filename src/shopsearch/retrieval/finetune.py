@@ -4,8 +4,8 @@
 
 Positives: (query, product) pairs labelled E on *train* queries (val and test never seen).
 Loss: CachedMultipleNegativesRankingLoss (MNRL computed with GradCache): every other product in
-the batch is a negative for free, and the batch of 256 is processed in mini-batches of 64, so
-peak GPU memory stays under 6 GB on a GPU shared with another workload. Same loss and gradients
+the batch is a negative for free, and the batch of 256 is processed in mini-batches of 32, so
+peak GPU memory stays near 3 GB on a GPU shared with another workload. Same loss and gradients
 as plain MNRL. Products are cut to 128 tokens for training (256 at encoding time).
 The NO_DUPLICATES batch sampler keeps a query's other exact products out of its batch, where
 they would be counted as negatives.
@@ -47,14 +47,27 @@ from shopsearch.retrieval.common import load_corpus, load_run, models_dir
 from shopsearch.retrieval.dense import DEFAULT_PROMPT, DOC_MAX_TOKENS
 
 VARIANTS = ("none", "judged_i", "bm25_i", "bm25_unjudged")
+FOLD_SEED = 7  # 2-fold split of train queries for cross-fitted ranking features (Step 3a)
+
+
+def fold_ids(fold: str, locale: str = "us") -> set[int]:
+    """Train query ids of fold "A" or "B" (a fixed random half each)."""
+    queries, _ = load_split("train", locale)
+    ids = np.sort(queries["query_id"].to_numpy())
+    a = set(np.random.default_rng(FOLD_SEED).choice(ids, size=ids.size // 2, replace=False).tolist())
+    return a if fold == "A" else set(ids.tolist()) - a
 UNJUDGED_MAX_RANK = 10  # bm25_unjudged: pick from the top 10 unjudged BM25 results
 TRAIN_MAX_TOKENS = 128
-MINI_BATCH = 64
+MINI_BATCH = 32  # 3.2 GB peak; 64 needed 5.8 GB, too close to what the shared GPU leaves
 
 
-def build_pairs(variant: str, seed: int, locale: str = "us") -> tuple[pl.DataFrame, pl.DataFrame]:
+def build_pairs(variant: str, seed: int, locale: str = "us", fold: str | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Returns (triples, pairs) with query text and product text columns."""
     queries, qrels = load_split("train", locale)
+    if fold:
+        keep = list(fold_ids(fold, locale))
+        queries = queries.filter(pl.col("query_id").is_in(keep))
+        qrels = qrels.filter(pl.col("query_id").is_in(keep))
     corpus = load_corpus(locale)
     rng = np.random.default_rng(seed)
     pos = qrels.filter(pl.col("esci_label") == "E").select("query_id", "product_id")
@@ -120,8 +133,9 @@ def train(
     lr: float = 3e-5,
     epochs: float = 1.0,
     locale: str = "us",
+    fold: str | None = None,
 ) -> str:
-    triples, pairs = build_pairs(variant, seed, locale)
+    triples, pairs = build_pairs(variant, seed, locale, fold)
     datasets = {}
     if triples.height:
         datasets["triples"] = Dataset.from_polars(triples.sample(fraction=1.0, shuffle=True, seed=seed))
@@ -129,9 +143,12 @@ def train(
         datasets["pairs"] = Dataset.from_polars(pairs.sample(fraction=1.0, shuffle=True, seed=seed))
     print({k: len(v) for k, v in datasets.items()})
 
+    from shopsearch.gpu import limit_gpu_memory
+
+    limit_gpu_memory()
     model = SentenceTransformer(base, device="cuda")
     model.max_seq_length = TRAIN_MAX_TOKENS
-    out = models_dir() / f"biencoder_{variant}_s{seed}"
+    out = models_dir() / f"biencoder_{variant}_s{seed}{'_fold' + fold if fold else ''}"
     args = SentenceTransformerTrainingArguments(
         output_dir=str(out / "trainer"),
         num_train_epochs=epochs,
@@ -169,6 +186,7 @@ def train(
                 "n_triples": triples.height,
                 "n_pairs": pairs.height,
                 "train_seconds": round(secs),
+                "fold": fold,
             },
             indent=2,
         )
@@ -185,8 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--epochs", type=float, default=1.0)
     p.add_argument("--locale", default="us")
+    p.add_argument("--fold", choices=["A", "B"], default=None, help="train on one half of train queries")
     args = p.parse_args(argv)
-    train(args.variant, args.seed, batch_size=args.batch_size, lr=args.lr, epochs=args.epochs, locale=args.locale)
+    train(args.variant, args.seed, batch_size=args.batch_size, lr=args.lr, epochs=args.epochs, locale=args.locale, fold=args.fold)
     return 0
 
 

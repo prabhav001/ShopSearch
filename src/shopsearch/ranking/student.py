@@ -11,6 +11,10 @@ MS MARCO) with two heads on the shared [CLS] vector:
   the unjudged candidates the teacher scored.
 
 loss = CE + KD_WEIGHT * KL. Scores = expected gain from the chosen head (both are reported).
+
+Stack slice: a fixed STACK_FRAC of train queries is held out of student training. The stacked
+LambdaMART (student score as a feature) trains only on those queries, so the student scores it
+learns from are out-of-sample, as they will be on val, test and in the service.
 """
 
 from __future__ import annotations
@@ -43,8 +47,17 @@ BATCH = 64
 LR = 5e-5
 EPOCHS = 1.0
 KD_WEIGHT = 1.0
+STACK_FRAC = 0.15
+STACK_SEED = 123
 TEMPERATURE = 1.0
 LOGIT_COLS = [f"logit_{c}" for c in CLASSES]
+
+
+def stack_slice_ids(locale: str = "us") -> set[int]:
+    queries, _ = load_split("train", locale)
+    ids = np.sort(queries["query_id"].to_numpy())
+    pick = np.random.default_rng(STACK_SEED).choice(ids, size=round(STACK_FRAC * ids.size), replace=False)
+    return set(pick.tolist())
 
 
 def student_dir(seed: int):
@@ -73,6 +86,8 @@ def make_loss(device: str = "cuda"):
 def training_rows(locale: str) -> pl.DataFrame:
     teacher = pl.read_parquet(runs_dir(locale) / "teacher_train.parquet")
     _, qrels = load_split("train", locale)
+    held = stack_slice_ids(locale)
+    teacher = teacher.filter(~pl.col("query_id").is_in(list(held)))
     return teacher.join(qrels.select("query_id", "product_id", "esci_label"), on=["query_id", "product_id"], how="left")
 
 
@@ -97,6 +112,8 @@ def cmd_score(seeds: list[int], split: str, locale: str, allow_test: bool = Fals
     queries, _ = load_split(split, locale, allow_test=allow_test)
     data = PairData(queries, load_corpus(locale))
     pairs = pl.read_parquet(features_path(split, locale), columns=["query_id", "product_id"])
+    if split == "train":  # only the held-out stack slice is needed (and is out-of-sample)
+        pairs = pairs.filter(pl.col("query_id").is_in(list(stack_slice_ids(locale))))
     for seed in seeds:
         model, meta = PairModel.load(student_dir(seed))
         tok = load_tokenizer(meta["base"])
@@ -120,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd_train(args.seeds, args.locale)
     else:
         for s in args.splits:
-            cmd_score(args.seeds, s, args.locale)
+            cmd_score(args.seeds, s, args.locale, allow_test=s == "test")
     return 0
 
 

@@ -43,6 +43,7 @@ class Config:
     stack: str = os.environ.get("SHOPSEARCH_STACK", "lgbm_stack/seed0.txt")
     student: str = os.environ.get("SHOPSEARCH_STUDENT", "student_s0")
     student_max_len: int = int(os.environ.get("SHOPSEARCH_STUDENT_LEN", "128"))
+    student_int8: bool = os.environ.get("SHOPSEARCH_STUDENT_INT8", "0") == "1"
     device: str = os.environ.get("SHOPSEARCH_DEVICE", "cpu")
     threads: int = int(os.environ.get("SHOPSEARCH_THREADS", "8"))
 
@@ -78,16 +79,24 @@ class Pipeline:
         self.features = FeatureBuilder.load(cfg.dense, cfg.locale)
         cards = load_corpus(cfg.locale, ["product_id", "title", "brand", "color", "bullets", "text"])
         self.cards = cards
-        self.ranker = None
-        if cfg.ranker in ("lgbm", "stack"):
-            path = cfg.lgbm if cfg.ranker == "lgbm" else cfg.stack
-            self.ranker = lgb.Booster(model_file=str(models_dir() / path))
-        if cfg.ranker in ("student", "stack"):
+        # Every ranker whose files exist is loaded, so one process can serve (and benchmark) all.
+        self.boosters = {}
+        for name, path in (("lgbm", cfg.lgbm), ("stack", cfg.stack)):
+            if (models_dir() / path).exists():
+                self.boosters[name] = lgb.Booster(model_file=str(models_dir() / path))
+        self.student = None
+        if (models_dir() / cfg.student / "model.pt").exists():
             from shopsearch.ranking.crossenc import PairModel, load_tokenizer
 
             self.student, smeta = PairModel.load(models_dir() / cfg.student, device=cfg.device)
+            if cfg.student_int8 and cfg.device == "cpu":
+                self.student = torch.ao.quantization.quantize_dynamic(self.student, {torch.nn.Linear}, dtype=torch.qint8)
             self.student_tok = load_tokenizer(smeta["base"])
             self.texts = cards["text"].to_list()
+        if cfg.ranker in ("lgbm", "stack") and cfg.ranker not in self.boosters:
+            raise FileNotFoundError(f"ranker {cfg.ranker} not found")
+        if cfg.ranker in ("student", "stack") and self.student is None:
+            raise FileNotFoundError("student model not found")
         self.n_requests = 0
         return self
 
@@ -130,12 +139,12 @@ class Pipeline:
             x = self.features.for_query(query, q[0], pids, ranks)
         t["features"] = time.perf_counter()
         if ranker == "lgbm":
-            scores = self.ranker.predict(x)
+            scores = self.boosters["lgbm"].predict(x)
         elif ranker == "student":
             scores = self._student_scores(query, rows)
         elif ranker == "stack":
             s = self._student_scores(query, rows)
-            scores = self.ranker.predict(np.column_stack([x, s]))
+            scores = self.boosters["stack"].predict(np.column_stack([x, s]))
         elif ranker == "retrieval":
             scores = -ranks[:, 2].astype(float)
         else:

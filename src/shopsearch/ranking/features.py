@@ -146,16 +146,18 @@ class FeatureBuilder:
         return np.column_stack([np.asarray(f[name], dtype=np.float32) for name in FEATURES])
 
 
-def query_embeddings(dense_name: str, queries: pl.DataFrame, locale: str = "us") -> np.ndarray:
+def query_embeddings(dense_name: str, queries: pl.DataFrame, locale: str = "us", device: str | None = None) -> np.ndarray:
     meta = json.loads((indexes_dir(locale) / dense_name / "meta.json").read_text())
-    enc = load_encoder(meta["model"])
+    enc = load_encoder(meta["model"], device=device)
+    if device == "cpu":
+        enc.float()
     return encode_queries(enc, queries["query"].to_list(), meta["prompt"])
 
 
-def build_split(builder: FeatureBuilder, dense_name: str, split: str, locale: str = "us", allow_test: bool = False) -> pl.DataFrame:
+def build_split(builder: FeatureBuilder, dense_name: str, split: str, locale: str = "us", allow_test: bool = False, device: str | None = None) -> pl.DataFrame:
     queries, qrels = load_split(split, locale, allow_test=allow_test)
     pairs = with_judged(candidates(split, dense_name, locale), qrels)
-    q_emb = query_embeddings(dense_name, queries, locale)
+    q_emb = query_embeddings(dense_name, queries, locale, device)
     q_index = {q: i for i, q in enumerate(queries["query_id"].to_list())}
     q_text = dict(zip(queries["query_id"].to_list(), queries["query"].to_list(), strict=True))
     blocks = []
@@ -170,6 +172,20 @@ def build_split(builder: FeatureBuilder, dense_name: str, split: str, locale: st
     return pl.concat([pairs.select("query_id", "product_id", "esci_label", "is_candidate", "rank_rrf"), feats.drop("rank_rrf")], how="horizontal")
 
 
+def build_crossfit_train(dense_name: str, locale: str = "us") -> pl.DataFrame:
+    """Train features whose dense signals are out-of-sample: queries of fold A get rank_dense /
+    dense_cos (and their candidate list) from the model trained on fold B, and vice versa."""
+    from shopsearch.retrieval.finetune import fold_ids
+
+    parts = []
+    for fold, other in (("A", "B"), ("B", "A")):
+        name = f"{dense_name}_fold{other}"
+        builder = FeatureBuilder.load(name, locale)
+        df = build_split(builder, name, "train", locale)
+        parts.append(df.filter(pl.col("query_id").is_in(list(fold_ids(fold, locale)))))
+    return pl.concat(parts).sort("query_id", "product_id")
+
+
 def features_path(split: str, locale: str = "us"):
     return runs_dir(locale) / f"features_{split}.parquet"
 
@@ -179,10 +195,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dense", default="dense_ft")
     p.add_argument("--splits", nargs="+", default=["train", "val"])
     p.add_argument("--locale", default="us")
+    p.add_argument("--device", default=None)
+    p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
+    p.add_argument("--crossfit", action="store_true", help="write features_train_cf from the fold models")
     args = p.parse_args(argv)
+    if args.crossfit:
+        df = build_crossfit_train(args.dense, args.locale)
+        df.write_parquet(features_path("train_cf", args.locale))
+        print("train_cf", df.shape)
+        return 0
     builder = FeatureBuilder.load(args.dense, args.locale)
     for split in args.splits:
-        df = build_split(builder, args.dense, split, args.locale)
+        df = build_split(builder, args.dense, split, args.locale, allow_test=args.allow_test, device=args.device)
         df.write_parquet(features_path(split, args.locale))
         print(split, df.shape, df.filter(pl.col("is_candidate")).height, "candidate rows")
     return 0
