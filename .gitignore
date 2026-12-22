@@ -4,6 +4,7 @@ runs/
 models/
 predictions/
 indexes/
+logs/
 *.parquet
 *.npy
 *.npz

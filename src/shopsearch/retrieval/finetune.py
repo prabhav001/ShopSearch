@@ -1,0 +1,194 @@
+"""Step 2b: fine-tune the bi-encoder with in-batch and hard negatives.
+
+    python -m shopsearch.retrieval.finetune --variant judged_i --seed 0
+
+Positives: (query, product) pairs labelled E on *train* queries (val and test never seen).
+Loss: CachedMultipleNegativesRankingLoss (MNRL computed with GradCache): every other product in
+the batch is a negative for free, and the batch of 256 is processed in mini-batches of 64, so
+peak GPU memory stays under 6 GB on a GPU shared with another workload. Same loss and gradients
+as plain MNRL. Products are cut to 128 tokens for training (256 at encoding time).
+The NO_DUPLICATES batch sampler keeps a query's other exact products out of its batch, where
+they would be counted as negatives.
+
+Hard-negative variants (one negative per pair):
+
+* ``none``        in-batch negatives only.
+* ``judged_i``    a random product labelled I for the same query (human-judged irrelevant).
+* ``bm25_i``      the I-labelled product BM25 ranks highest for the query (judged and hard).
+* ``bm25_unjudged`` the top BM25 result that nobody judged for the query. This is what "mine
+  the retriever's top results" does without checking; many are relevant, so it is a test of the
+  false-negative problem, not a recommended recipe.
+
+Only 10,657 of 18,799 train queries have an I label. Pairs of queries without a negative are
+kept as (anchor, positive) pairs in a second dataset trained alongside the triples, instead of
+being dropped (that would lose 42% of positives).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+import numpy as np
+import polars as pl
+from datasets import Dataset
+from sentence_transformers import (
+    SentenceTransformer,
+    SentenceTransformerTrainer,
+    SentenceTransformerTrainingArguments,
+)
+from sentence_transformers.sentence_transformer import losses
+from sentence_transformers.training_args import BatchSamplers
+
+from shopsearch.data import load_split
+from shopsearch.retrieval.common import load_corpus, load_run, models_dir
+from shopsearch.retrieval.dense import DEFAULT_PROMPT, DOC_MAX_TOKENS
+
+VARIANTS = ("none", "judged_i", "bm25_i", "bm25_unjudged")
+UNJUDGED_MAX_RANK = 10  # bm25_unjudged: pick from the top 10 unjudged BM25 results
+TRAIN_MAX_TOKENS = 128
+MINI_BATCH = 64
+
+
+def build_pairs(variant: str, seed: int, locale: str = "us") -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Returns (triples, pairs) with query text and product text columns."""
+    queries, qrels = load_split("train", locale)
+    corpus = load_corpus(locale)
+    rng = np.random.default_rng(seed)
+    pos = qrels.filter(pl.col("esci_label") == "E").select("query_id", "product_id")
+
+    if variant == "none":
+        neg = pl.DataFrame(schema={"query_id": pl.Int64, "neg_id": pl.String})
+    elif variant == "judged_i":
+        neg = (
+            qrels.filter(pl.col("esci_label") == "I")
+            .with_columns(pl.Series("r", rng.random(qrels.filter(pl.col("esci_label") == "I").height)))
+            .sort("query_id", "r")
+            .select("query_id", pl.col("product_id").alias("neg_id"))
+        )
+    elif variant == "bm25_i":
+        bm25 = load_run("bm25", "train", locale)
+        i_lab = qrels.filter(pl.col("esci_label") == "I").select("query_id", "product_id")
+        ranked = i_lab.join(bm25.select("query_id", "product_id", "rank"), on=["query_id", "product_id"], how="left")
+        neg = (
+            ranked.with_columns(pl.col("rank").fill_null(10_000))
+            .sort("query_id", "rank", "product_id")
+            .group_by("query_id", maintain_order=True)
+            .first()
+            .select("query_id", pl.col("product_id").alias("neg_id"))
+        )
+    elif variant == "bm25_unjudged":
+        bm25 = load_run("bm25", "train", locale, k=200)
+        unj = bm25.join(qrels.select("query_id", "product_id"), on=["query_id", "product_id"], how="anti")
+        top = unj.sort("query_id", "rank").with_columns(
+            pl.int_range(pl.len()).over("query_id").alias("i")
+        ).filter(pl.col("i") < UNJUDGED_MAX_RANK)
+        neg = top.with_columns(pl.Series("r", rng.random(top.height))).sort("query_id", "r").select(
+            "query_id", pl.col("product_id").alias("neg_id")
+        )
+    else:
+        raise ValueError(f"unknown variant {variant!r}")
+
+    # One negative per pair, drawn independently per pair from the query's candidate negatives.
+    neg_lists = neg.group_by("query_id").agg(pl.col("neg_id"))
+    joined = pos.join(neg_lists, on="query_id", how="left")
+    picks = [
+        None if lst is None or len(lst) == 0 else lst[int(rng.integers(len(lst)))]
+        for lst in joined["neg_id"].to_list()
+    ]
+    joined = joined.with_columns(pl.Series("neg_id", picks, dtype=pl.String))
+
+    text = corpus.select("product_id", "text")
+    qtext = queries.select("query_id", pl.col("query").alias("anchor"))
+    full = (
+        joined.join(qtext, on="query_id")
+        .join(text.rename({"product_id": "product_id", "text": "positive"}), on="product_id")
+        .join(text.rename({"product_id": "neg_id", "text": "negative"}), on="neg_id", how="left")
+    )
+    triples = full.filter(pl.col("negative").is_not_null()).select("anchor", "positive", "negative")
+    pairs = full.filter(pl.col("negative").is_null()).select("anchor", "positive")
+    return triples, pairs
+
+
+def train(
+    variant: str,
+    seed: int,
+    base: str = "BAAI/bge-small-en-v1.5",
+    batch_size: int = 256,
+    lr: float = 3e-5,
+    epochs: float = 1.0,
+    locale: str = "us",
+) -> str:
+    triples, pairs = build_pairs(variant, seed, locale)
+    datasets = {}
+    if triples.height:
+        datasets["triples"] = Dataset.from_polars(triples.sample(fraction=1.0, shuffle=True, seed=seed))
+    if pairs.height:
+        datasets["pairs"] = Dataset.from_polars(pairs.sample(fraction=1.0, shuffle=True, seed=seed))
+    print({k: len(v) for k, v in datasets.items()})
+
+    model = SentenceTransformer(base, device="cuda")
+    model.max_seq_length = TRAIN_MAX_TOKENS
+    out = models_dir() / f"biencoder_{variant}_s{seed}"
+    args = SentenceTransformerTrainingArguments(
+        output_dir=str(out / "trainer"),
+        num_train_epochs=epochs,
+        per_device_train_batch_size=batch_size,
+        learning_rate=lr,
+        warmup_ratio=0.1,
+        lr_scheduler_type="linear",
+        bf16=True,
+        batch_sampler=BatchSamplers.NO_DUPLICATES,
+        prompts={"anchor": DEFAULT_PROMPT},
+        seed=seed,
+        data_seed=seed,
+        save_strategy="no",
+        logging_steps=50,
+        report_to="none",
+    )
+    loss = losses.CachedMultipleNegativesRankingLoss(model, mini_batch_size=MINI_BATCH)
+    trainer = SentenceTransformerTrainer(model=model, args=args, train_dataset=datasets, loss=loss)
+    t0 = time.perf_counter()
+    trainer.train()
+    secs = time.perf_counter() - t0
+    model.max_seq_length = DOC_MAX_TOKENS
+    model.save(str(out))
+    (out / "train_meta.json").write_text(
+        json.dumps(
+            {
+                "variant": variant,
+                "seed": seed,
+                "base": base,
+                "batch_size": batch_size,
+                "lr": lr,
+                "epochs": epochs,
+                "train_max_tokens": TRAIN_MAX_TOKENS,
+                "loss": f"CachedMNRL(mini_batch={MINI_BATCH})",
+                "n_triples": triples.height,
+                "n_pairs": pairs.height,
+                "train_seconds": round(secs),
+            },
+            indent=2,
+        )
+    )
+    print(f"trained {variant} seed {seed} in {secs:.0f} s -> {out}")
+    return str(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Fine-tune the bi-encoder (Step 2b)")
+    p.add_argument("--variant", choices=VARIANTS, default="judged_i")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--lr", type=float, default=3e-5)
+    p.add_argument("--epochs", type=float, default=1.0)
+    p.add_argument("--locale", default="us")
+    args = p.parse_args(argv)
+    train(args.variant, args.seed, batch_size=args.batch_size, lr=args.lr, epochs=args.epochs, locale=args.locale)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
