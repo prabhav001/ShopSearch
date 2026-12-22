@@ -95,7 +95,8 @@ never a feature ([results/step1_sanity_us.md](results/step1_sanity_us.md)).
 * BM25: bm25s, Lucene variant, default parameters (the baseline is not tuned).
 * Off-the-shelf bi-encoder: BAAI/bge-small-en-v1.5 (Recall@100 0.607 on test).
 * Fine-tuned: GradCache MultipleNegativesRankingLoss, batch 256, one hard negative per pair
-  drawn from products *judged* irrelevant for the query, 1 epoch (Recall@100 0.649 alone).
+  drawn from products *judged* irrelevant for the query, 1 epoch (Recall@100 0.649 alone on
+  test; one seed, see "What did not work" for the pending seeds).
 * FAISS: HNSW (M 32, efSearch 256) keeps 98.3% of the exact top 100 at 3.0 ms p95 vs 33 ms
   for exact search (val, CPU, one query at a time).
 
@@ -226,8 +227,13 @@ the 100 candidates and half because none reached the top 10. Five examples, expl
 | Student at 64 tokens of product text | Cascade gain halved (+0.0042, p = 0.19, seed 0) | Bullets matter; serving keeps 128 tokens |
 | LLM rewrites of queries for the assistant evaluation (prompt v1) | 16 of 30 spot-checked rewrites added constraints ("in black size 8") | Fixed with a stricter prompt and a code filter that rejects any rewrite adding a number, colour, material or size word |
 
-Hard-negative variants for the bi-encoder (in-batch only, highest-BM25 judged negative, top
-BM25 *unjudged* negative): [results/step2_retrieval_us.md](results/step2_retrieval_us.md).
+Hard negatives for the bi-encoder ([results/step2_retrieval_us.md](results/step2_retrieval_us.md)):
+one product *judged* irrelevant per pair beats in-batch negatives only by +0.0048 Recall@100
+[0.0012, 0.0084] (p = 0.01) and +0.0101 nDCG@10 (p = 0.0001) on val. Two further variants
+(highest-BM25 judged negative; top BM25 *unjudged* negative, the false-negative trap) and two
+extra bi-encoder seeds were queued but not run: the shared GPU was taken by another workload
+(50 s/step). To finish them on a free GPU: `bash scripts/gpu_queue.sh screen_bm25_i
+screen_bm25_unjudged seeds_judged_i`, then `python -m shopsearch.report step2`.
 
 ## Reproduce
 
@@ -260,7 +266,7 @@ src/shopsearch/
   report.py                       validation tables for Steps 2-3
 scripts/                          GPU queue (one GPU job at a time), benchmarks
 results/                          small Markdown tables only; data, runs and models are never committed
-docs/PROGRESS.md                  plan, decision log (D1-D26) and work log
+docs/PROGRESS.md                  plan, plan review, decision log (D1-D29) and work log
 ```
 
 ## Resume bullets

@@ -10,7 +10,7 @@ Guide* (claude.ai doc, 2026-12-07). Numbers here are validation numbers unless m
 |---|---|---|
 | 1 | Data pipeline, splits, metrics, CIs, sanity baselines | done (2026-12-08), reproduced on the GPU PC 2026-12-22 |
 | 2a | Retrieval baselines: BM25, off-the-shelf bi-encoder, hybrid (RRF) | done 2026-12-22 |
-| 2b | Fine-tuned bi-encoder with hard negatives | done (chosen recipe); ablation variants and extra seeds queued last on the GPU |
+| 2b | Fine-tuned bi-encoder with hard negatives | done (chosen recipe, 1 seed; in-batch-only ablation done); 2 variants + 2 seeds not run (D29) |
 | 2c | FAISS exact vs approximate index | done |
 | 3a | LambdaMART with hand-built features (cross-fitted) | done |
 | 3b | Cross-encoder teacher | done |
@@ -105,7 +105,7 @@ README rewritten to the guide's checklist.
   own GPU job, intermittently at up to 99% utilization and ~18-22 GB of VRAM. It was left alone
   (not this project's to stop). GPU steps are 2-6x slower than on an idle 4090 and only about
   5-10 GB is usable. Wall-clock times in this log are on the shared GPU.
-- **GitHub push (2026-12-22):** git has no stored credentials for github.com in this session and
+- **GitHub push (2026-12-22, still open at the end of the session):** git has no stored credentials for github.com in this session and
   the `gh` tokens for both accounts are invalid. Commits are made locally with author
   `prabhav001`. To unblock: in a terminal run `gh auth login -h github.com` (account
   prabhav001), then `gh auth setup-git`; after that `git push` works.
@@ -268,6 +268,16 @@ Each entry: what was decided, why, and what would change the decision.
   brand) is what the guide specifies and was fixed before the run; changing it after reading
   test answers would be tuning on test. The fixes (extractive answers, an entailment check, a
   larger model) are listed for the next iteration, to be developed on val requests.
+
+- **D29 Stop the remaining bi-encoder ablations (2 hard-negative variants, 2 extra seeds).**
+  Why: at 00:59 on 2026-12-23 the external GPU workload returned and `bm25_i` ran at 50 s/step
+  (ETA 7.5 h); my job would also have slowed that workload by competing for GPU memory. They are
+  not on the critical path (every downstream stage uses the seed-0 model chosen before they
+  ran). Deviation from "3 seeds for anything trained": the bi-encoder has one seed; LambdaMART,
+  the student and the stack have three. Finish with `bash scripts/gpu_queue.sh screen_bm25_i
+  screen_bm25_unjudged seeds_judged_i` and `python -m shopsearch.report step2`.
+  Done ablation: judged I negative vs in-batch only, +0.0048 R@100 [0.0012, 0.0084] p = 0.01,
+  +0.0101 nDCG@10 [0.0069, 0.0132] p = 0.0001 (val).
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
