@@ -1,4 +1,4 @@
-# Setup and Step 1
+# Setup and how to run every step
 
 Numbered steps for the Windows laptop (CPU, PowerShell). The GPU PC uses the same steps; it only
 matters from Step 2b on. Every command was run on 2026-12-08 with the versions in
@@ -14,6 +14,8 @@ matters from Step 2b on. Every command was run on 2026-12-08 with the versions i
 4. Activate it: `.venv\Scripts\activate`
 5. Install the pinned dependencies, then the package itself:
    `uv pip install -r requirements.lock`
+   `uv pip install --torch-backend=auto torch` (the CUDA build on a GPU PC; the lock pins the
+   PyPI wheel, which is CPU-only on Windows)
    `uv pip install -e . --no-deps`
 6. Run the tests: `python -m pytest` (21 tests, about 2 s). They include a check of our nDCG
    against scikit-learn's independent implementation on 600 random rankings.
@@ -43,3 +45,39 @@ matters from Step 2b on. Every command was run on 2026-12-08 with the versions i
 13. Before using a new library, add it to `pyproject.toml`, install it, check the API against
     the installed version, then refresh the lock:
     `uv pip compile pyproject.toml --extra dev --universal --python-version 3.12 -o requirements.lock`
+
+## D. Steps 2-7 (GPU PC; run in this order)
+
+GPU jobs go through `scripts/gpu_queue.sh`, one at a time (on a GPU shared with other work,
+two jobs at once page GPU memory and stall; see docs/PROGRESS.md, D14). CPU steps can run
+alongside. All commands from the repo root with the venv active and `$env:PYTHONUTF8 = "1"`.
+
+| # | Step | Command | Where | Time on the GPU PC |
+|---|---|---|---|---|
+| 14 | BM25 index + train/val runs | `python -m shopsearch.retrieval.bm25` | CPU | 4 min |
+| 15 | Off-the-shelf bi-encoder | `python -m shopsearch.retrieval.dense --model BAAI/bge-small-en-v1.5 --name dense_bge` | GPU | 4 min |
+| 16 | Hybrid | `python -m shopsearch.retrieval.fusion --runs bm25 dense_bge --name hybrid_bge` | CPU | 1 min |
+| 17 | Fine-tune + encode (chosen recipe; other variants: `screen_none`, `screen_bm25_i`, `screen_bm25_unjudged`) | `bash scripts/gpu_queue.sh screen_judged_i`, then `python -m shopsearch.retrieval.dense --model models/biencoder_judged_i_s0 --name dense_ft_judged_i_s0 --splits train` | GPU | 25 min |
+| 18 | FAISS comparison, saves the HNSW index | `python -m shopsearch.retrieval.index --name dense_ft_judged_i_s0` | CPU | 10 min |
+| 19 | Per-field BM25 matrices | `python -m shopsearch.ranking.lexical` | CPU | 3 min |
+| 20 | Ranking features (train, val) | `python -m shopsearch.ranking.features --dense dense_ft_judged_i_s0` | CPU | 5 min |
+| 21 | Cross-fitted train features | `bash scripts/gpu_queue.sh crossfit`, then `python -m shopsearch.ranking.features --dense dense_ft_judged_i_s0 --crossfit` | GPU, CPU | 40 min |
+| 22 | LambdaMART, 3 seeds | `python -m shopsearch.ranking.lambdamart --rows judged --train-features train_cf --name lgbm_judged_cf` | CPU | 1 min |
+| 23 | Teacher: train, score | `bash scripts/gpu_queue.sh teacher_train teacher_score` | GPU | 40 min |
+| 24 | Student, 3 seeds: train, score | `bash scripts/gpu_queue.sh student_train student_score` | GPU | 75 min |
+| 25 | Stack, one call per seed s | `python -m shopsearch.ranking.lambdamart --rows judged --train-features train_cf --seeds s --extra student_kd --name lgbm_stack_cf` | CPU | 1 min |
+| 26 | Validation tables | `python -m shopsearch.report step2`, `python -m shopsearch.report step3` | CPU | 2 min |
+| 27 | Latency per ranker | `python -m shopsearch.serve.bench` (env `SHOPSEARCH_DENSE=dense_ft_judged_i_s0`) | CPU | 5 min |
+| 28 | Service + load test | `uvicorn shopsearch.serve.app:app --port 8000`, then `python -m shopsearch.serve.loadtest` | CPU | 5 min |
+| 29 | Final: test runs and features | `python -m shopsearch.evaluate_final prepare` | CPU | 6 min |
+| 30 | Final: cross-encoder test scores | `bash scripts/gpu_queue.sh teacher_score_test student_score_test` | GPU | 20 min |
+| 31 | Final: LambdaMART/stack scores, tables | `python -m shopsearch.evaluate_final rank`, then `... report --latency results/step4_latency_us.json` | CPU | 3 min |
+| 32 | A/B simulation on test | `python -m shopsearch.experiment.abtest --split test ...` (exact call in README) | CPU | 1 min |
+| 33 | Assistant: requests, run, metrics | `bash scripts/gpu_queue.sh assistant_build assistant_run` | GPU | 30 min |
+
+Service settings are environment variables (`shopsearch.serve.pipeline.Config`):
+`SHOPSEARCH_RANKER` (lgbm | student | stack | retrieval), `SHOPSEARCH_DEVICE` (cpu | cuda),
+`SHOPSEARCH_DENSE`, `SHOPSEARCH_STUDENT_LEN`, `SHOPSEARCH_STUDENT_INT8`, `SHOPSEARCH_THREADS`.
+The assistant's LLM: `SHOPSEARCH_LLM` (local | claude | mock) and `SHOPSEARCH_LOCAL_LLM`
+(a Hugging Face model id). For `claude`, sign in with `ant auth login` (or set
+`ANTHROPIC_API_KEY`) and install the `anthropic` package.

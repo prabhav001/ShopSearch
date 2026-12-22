@@ -24,10 +24,14 @@ dependencies = [
     "fastapi>=0.168",
     "uvicorn[standard]>=0.58",
     "httpx>=0.28",
+    # Step 3b teacher / Step 6 local LLM tokenizers
+    "sentencepiece>=0.2",
+    "protobuf>=5",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "scikit-learn>=1.5"]  # sklearn: independent nDCG check in tests
+claude = ["anthropic>=1.0"]  # optional: the assistant's Claude client (SHOPSEARCH_LLM=claude)
 # Added step by step, each time with versions checked against the installed release.
 
 [build-system]

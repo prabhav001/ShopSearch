@@ -1,7 +1,8 @@
 """Step 7: score every stage once on the ESCI test queries and write the final tables.
 
-    python -m shopsearch.evaluate_final prepare      # CPU: test runs, candidates, features, LambdaMART
+    python -m shopsearch.evaluate_final prepare      # CPU: test runs, candidates, features
     bash scripts/gpu_queue.sh teacher_score_test student_score_test   # GPU: cross-encoder scores
+    python -m shopsearch.evaluate_final rank         # CPU: LambdaMART and stack scores
     python -m shopsearch.evaluate_final report       # tables -> results/step7_final_us.md
 
 This is the only code that passes ``allow_test=True``. Models, features and settings were all
@@ -28,10 +29,11 @@ from shopsearch.stats import bootstrap_ci, paired_bootstrap, randomization_test
 
 DENSE = "dense_ft_judged_i_s0"
 SEEDS = (0, 1, 2)
+LGBM = "lgbm_judged_cf"  # chosen on val (see docs/PROGRESS.md); stack = LGBM + student score
+STACK = "lgbm_stack_cf"
 
 
 def prepare(locale: str = "us") -> None:
-    from shopsearch.ranking import lambdamart
     from shopsearch.ranking.features import FeatureBuilder, build_split
     from shopsearch.retrieval import bm25, dense, fusion
 
@@ -43,15 +45,30 @@ def prepare(locale: str = "us") -> None:
     builder = FeatureBuilder.load(DENSE, locale)
     feats = build_split(builder, DENSE, "test", locale, allow_test=True, device="cpu")
     feats.write_parquet(features_path("test", locale))
+    print("prepared test runs and features", feats.shape)
+
+
+def rank(locale: str = "us") -> None:
+    """LambdaMART and stack scores for the test pairs (CPU; the stack needs student test scores)."""
     import lightgbm as lgb
 
-    x = feats.select(lambdamart.FEATURES).to_numpy()
+    from shopsearch.ranking.lambdamart import FEATURES
+
+    feats = pl.read_parquet(features_path("test", locale))
+    x = feats.select(FEATURES).to_numpy()
     for s in SEEDS:
-        booster = lgb.Booster(model_file=str(models_dir() / "lgbm_judged" / f"seed{s}.txt"))
+        booster = lgb.Booster(model_file=str(models_dir() / LGBM / f"seed{s}.txt"))
         feats.select("query_id", "product_id").with_columns(pl.Series("score", booster.predict(x))).write_parquet(
-            runs_dir(locale) / f"lgbm_judged_s{s}_test.parquet"
+            runs_dir(locale) / f"lgbm_s{s}_test.parquet"
         )
-    print("prepared test runs and features", feats.shape)
+        stud = runs_dir(locale) / f"student_s{s}_test.parquet"
+        if stud.exists() and (models_dir() / STACK / f"seed{s}.txt").exists():
+            st = feats.select("query_id", "product_id", *FEATURES).join(pl.read_parquet(stud).select("query_id", "product_id", "student_kd"), on=["query_id", "product_id"], how="left")
+            booster = lgb.Booster(model_file=str(models_dir() / STACK / f"seed{s}.txt"))
+            st.select("query_id", "product_id").with_columns(pl.Series("score", booster.predict(st.select(*FEATURES, "student_kd").to_numpy()))).write_parquet(
+                runs_dir(locale) / f"lgbm_stack_s{s}_test.parquet"
+            )
+    print("ranked test pairs with", LGBM, "and", STACK)
 
 
 def _scores(frame: pl.DataFrame, base: pl.DataFrame, col: str) -> pl.DataFrame:
@@ -65,7 +82,7 @@ def ranker_frames(locale: str = "us") -> dict[str, list[pl.DataFrame]]:
     base = pl.read_parquet(features_path("test", locale), columns=["query_id", "product_id", "is_candidate", "esci_label", "rank_rrf"])
     out: dict[str, list[pl.DataFrame]] = {
         "Hybrid, no re-ranking": [base.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score"))],
-        "Hybrid + LambdaMART": [_scores(pl.read_parquet(runs_dir(locale) / f"lgbm_judged_s{s}_test.parquet"), base, "score") for s in SEEDS],
+        "Hybrid + LambdaMART": [_scores(pl.read_parquet(runs_dir(locale) / f"lgbm_s{s}_test.parquet"), base, "score") for s in SEEDS],
     }
     stud = [runs_dir(locale) / f"student_s{s}_test.parquet" for s in SEEDS]
     if all(p.exists() for p in stud):
@@ -182,11 +199,13 @@ def report(locale: str = "us", latency_path: str | None = None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Final evaluation on test (Step 7)")
-    p.add_argument("cmd", choices=["prepare", "report"])
+    p.add_argument("cmd", choices=["prepare", "rank", "report"])
     p.add_argument("--latency", default=None, help="JSON: system name -> p95 ms")
     args = p.parse_args(argv)
     if args.cmd == "prepare":
         prepare()
+    elif args.cmd == "rank":
+        rank()
     else:
         report(latency_path=args.latency)
     return 0

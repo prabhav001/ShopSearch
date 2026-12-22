@@ -202,6 +202,24 @@ Each entry: what was decided, why, and what would change the decision.
   comfortably. Grounding is enforced by code (citation and attribute checks), not trusted to
   the model, so a smaller model shows the checks working.
 
+- **D19 Stack slice: 15% of train queries (2,820) are held out of student training; the
+  stacked LambdaMART (student score as a feature) trains only on them.** Why: student scores on
+  queries it was trained on are in-sample and over-confident; a stack trained on them would
+  over-trust the feature and then meet honest scores on val, test and in the service. The
+  cost is 15% less data for the student.
+- **D20 Cross-fit the dense features LambdaMART trains on (2 folds of train queries).** Why,
+  measured: the fine-tuned bi-encoder's R@100 is 0.678 on train queries (which it was trained
+  on) vs 0.654 on val, while BM25 (0.578 / 0.585) and the off-the-shelf model (0.608 / 0.616)
+  are equal on both, so its scores are inflated in-sample, and `rank_dense` already carries 41%
+  of LambdaMART's gain. That is the guide's leak warning ("a feature computed using judged
+  pairs"). Two extra bi-encoders, each trained on one half of the train queries, give every
+  train query out-of-sample `rank_dense` / `dense_cos` and candidate lists. The served model
+  stays the one trained on all train queries. Kept only if it helps on val.
+- **D21 GPU queue watchdog set to 3 hours, not 10 minutes.** Why: during the external job's
+  heavy phases even a 4096x4096 matmul does not finish in 2 minutes, but our jobs resume when
+  the phase ends; killing them only lost work. Jobs also cap their own GPU memory
+  (`SHOPSEARCH_GPU_FRACTION` = 0.18) and use gradient checkpointing (teacher peak 2.05 GB).
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
@@ -237,6 +255,13 @@ Step 3a, LambdaMART on 32 features, re-ranking the 100 candidates (3 seeds, val)
 
 Judged-only LambdaMART vs retrieval order (seed 0): funnel +0.0237 [0.0166, 0.0308], Task 1
 +0.0241 [0.0201, 0.0282], both p = 0.0001.
+
+Step 3b, cross-encoder teacher (ELECTRA-base, 1 epoch, 28 min, val):
+
+| Ranker | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 |
+|---|---|---|---|
+| Teacher | 0.4122 [0.3988, 0.4256] | 0.8744 [0.8683, 0.8804] | 0.7896 [0.7811, 0.7979] |
+| minus LambdaMART (3-seed mean) | +0.0141 [0.0061, 0.0222], p = 0.0004 | +0.0139 [0.0094, 0.0185], p = 0.0001 | |
 
 Step 2c, FAISS indexes for the fine-tuned embeddings (CPU, batch size 1, 8 threads, k = 100):
 

@@ -7,6 +7,7 @@ Funnel: nDCG@10 of the re-ranked top 100, unjudged = 0 (lower bound). Task 1: ea
 | Retrieval order (hybrid RRF) | 1 | 0.3744 [0.3616, 0.3871] | 0.8364 [0.8297, 0.8427] | 0.7210 [0.7118, 0.7300] | None | None | None |
 | LambdaMART (judged rows) | 3 | 0.3981 [0.3850, 0.4112] | 0.8605 [0.8543, 0.8665] | 0.7631 [0.7548, 0.7714] | 0.3981 [0.3960, 0.4003] | 0.8605 [0.8604, 0.8605] | 0.7631 [0.7620, 0.7643] |
 | LambdaMART (judged + unjudged as I) - rejected, D13 | 1 | 0.4298 [0.4164, 0.4429] | 0.8188 [0.8120, 0.8253] | 0.6848 [0.6756, 0.6938] | None | None | None |
+| Cross-encoder teacher (ELECTRA-base) | 1 | 0.4122 [0.3988, 0.4256] | 0.8744 [0.8683, 0.8804] | 0.7896 [0.7811, 0.7979] | None | None | None |
 
 Against LambdaMART on the same queries:
 
@@ -16,6 +17,8 @@ Against LambdaMART on the same queries:
 | Retrieval order (hybrid RRF) | nDCG Task 1 | -0.0241 [-0.0281, -0.0201] | 0.0001 |
 | LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG@10 funnel | 0.0317 [0.0268, 0.0366] | 0.0001 |
 | LambdaMART (judged + unjudged as I) - rejected, D13 | nDCG Task 1 | -0.0417 [-0.0467, -0.0367] | 0.0001 |
+| Cross-encoder teacher (ELECTRA-base) | nDCG@10 funnel | 0.0141 [0.0061, 0.0222] | 0.0004 |
+| Cross-encoder teacher (ELECTRA-base) | nDCG Task 1 | 0.0139 [0.0094, 0.0185] | 0.0001 |
 
 LambdaMART feature importance (gain share, seed 0, top 12):
 
