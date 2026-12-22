@@ -9,6 +9,21 @@ dependencies = [
     "polars>=2.2",
     "numpy>=2.0",
     "scipy>=1.13",
+    # Step 2: retrieval (versions checked 2026-12-22)
+    "bm25s>=0.3.17",
+    "PyStemmer>=3.2",
+    "torch>=2.16",  # install the CUDA build: uv pip install --torch-backend=auto torch
+    "sentence-transformers>=6.3",
+    "transformers>=5.27",
+    "datasets>=5.2",
+    "accelerate>=1.0",
+    "faiss-cpu>=1.16",
+    # Step 3: ranking
+    "lightgbm>=4.7",
+    # Step 4: serving
+    "fastapi>=0.168",
+    "uvicorn[standard]>=0.58",
+    "httpx>=0.28",
 ]
 
 [project.optional-dependencies]
