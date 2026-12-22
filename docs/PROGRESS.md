@@ -95,12 +95,16 @@ README rewritten to the guide's checklist.
 | Tuning on val many times overfits val | Optimistic val numbers | Early stopping uses a slice of train queries; val is only for choosing between a few named variants; test once |
 | Group-relative features (e.g. score normalised within the judged set) | Leak how Amazon picked the judged set; differ between Task 1 and funnel | Only absolute or candidate-list features; feature importance reviewed for leaks |
 | The teacher is expensive to train 3 times | Hours of GPU for little information | Teacher trained once (it is an offline labeller); seed variance is measured where it matters, on the served student and LambdaMART (3 seeds each). Stated as a deviation |
-| GPU memory looked 18 GB used at the start (nvidia-smi) | OOM during cross-encoder training | Checked with `torch.cuda.mem_get_info`: 23.6 GB free (the 18 GB was desktop WDDM accounting). bf16 and moderate max length anyway |
+| The GPU is shared with a WSL workload (found during 2b) that holds up to ~18 GB and runs at up to 99% | Above ~5-6 GB of our own memory, Windows pages GPU memory to system RAM and steps become 50x slower | GradCache loss for the bi-encoder, one GPU job at a time, modest batch sizes; every GPU job is checked for paging (high utilization at low power) |
 | No GitHub credentials in this session | Commits cannot be pushed | Commit locally as prabhav001; push when credentials are available (see "Blockers") |
 | No LLM API key in the environment | Assistant cannot call a hosted model | Pluggable client; local open model fallback; mocked LLM for CI |
 
 ## Blockers
 
+- **Shared GPU (2026-12-22):** a WSL virtual machine on this PC (`vmmemWSL`, ~46 GB RAM) runs its
+  own GPU job, intermittently at up to 99% utilization and ~18-22 GB of VRAM. It was left alone
+  (not this project's to stop). GPU steps are 2-6x slower than on an idle 4090 and only about
+  5-10 GB is usable. Wall-clock times in this log are on the shared GPU.
 - **GitHub push (2026-12-22):** git has no stored credentials for github.com in this session and
   the `gh` tokens for both accounts are invalid. Commits are made locally with author
   `prabhav001`. To unblock: in a terminal run `gh auth login -h github.com` (account
@@ -139,6 +143,65 @@ Each entry: what was decided, why, and what would change the decision.
 - **D8 Recall is reported on E (headline) and on E+S.** Why: the guide asks to state which; E is
   what the user asked for, E+S shows the trend holds when substitutes count.
 
+- **D9 Fine-tuning recipe: CachedMultipleNegativesRankingLoss, batch 256 (mini-batch 64),
+  lr 3e-5, 1 epoch, warmup 10%, bf16, NO_DUPLICATES sampler, products cut to 128 tokens for
+  training.** Why: plain MNRL at batch 256 needs ~14 GB and paged on the shared GPU (10 s/step);
+  GradCache gives the same loss and gradients at <6 GB. A big batch matters because every other
+  product in the batch is a negative. NO_DUPLICATES keeps a query's other E products out of its
+  batch, where they would be false negatives. 128 training tokens halve the cost; titles and
+  first bullets carry most of the signal. One epoch, no early stopping on val: a fixed recipe
+  avoids spending val on hyper-parameter search.
+- **D10 Queries without an I-labelled product keep their positives as plain pairs** (a second
+  dataset trained alongside the triples). Why: only 10,657 of 18,799 train queries have an I
+  label; dropping the rest would remove 42% of the positives.
+- **D11 Candidate set = RRF of BM25 top-200 and dense top-200, cut to 100; rank features capped
+  at 201.** Why: the service cannot afford top-1000 lists, and training, offline evaluation and
+  serving must see identical rank features. Depth 200 per list covers almost all of the fused
+  top 100.
+- **D12 Pair-level BM25 from per-field sparse matrices** (`ranking.lexical`) instead of
+  bm25s scores. Why: features are needed for judged products that retrieval never returned and
+  for 100 candidates per request in under a millisecond. Same tokenizer as retrieval; scores
+  equal bm25s's up to the constant (k1 + 1) factor (rank correlation 0.99 on val), which does
+  not matter to a tree model.
+- **D13 LambdaMART trains on judged pairs only (not judged + unjudged candidates as label 0).**
+  Why, measured on val: the union variant scores higher on funnel nDCG@10 (0.430 vs 0.398) but
+  *below retrieval order* on the Task 1 protocol (0.819 vs 0.836), while judged-only improves
+  both (Task 1 0.861). The union model puts more judged products into the top 10 (43.9% vs
+  39.1%) but fewer of them are exact (63.2% vs 65.7%): it learns which products look like
+  ones Amazon chose to judge, which the funnel metric rewards because unjudged products count
+  as 0. That is a metric artefact, not better ranking. LightGBM `label_gain` = ESCI gains so
+  lambdas weight swaps as nDCG does.
+
+- **D14 One GPU job at a time, through `scripts/gpu_queue.sh`, launched detached.** Why: on the
+  shared GPU, two of our jobs together (plus the WSL workload) overflow GPU memory; Windows then
+  pages it to system RAM and jobs slow from ~0.1 s/step to 10-30 s/step or stall. A single
+  queue made every later GPU job run at full speed. CPU-only work (FAISS, features, LambdaMART,
+  simulation) runs alongside it.
+- **D15 Serve with HNSW (M = 32, efConstruction 200, efSearch 256).** Why, measured on val with
+  one CPU query at a time (8 threads): exact IndexFlatIP costs 33 ms p95, over the 25 ms
+  retrieval budget on its own; HNSW keeps 98.3% of the exact top 100 (R@100 0.646 vs 0.655)
+  at 3.0 ms p95. IVF-Flat (nprobe 64) is as fast but loses more (overlap 0.96); IVF-PQ loses
+  more still. Runs used for training and offline evaluation keep exact search, so model
+  comparisons are not mixed with ANN error; the serving loss is reported separately.
+- **D16 Teacher = cross-encoder/ms-marco-electra-base (ELECTRA-base, 110M), 128 tokens, batch
+  32, lr 2e-5, 1 epoch on all 377,878 judged train pairs.** Why: the planned DeBERTa-v3-base
+  ran at 9.4 s/step on the shared GPU (memory paging), i.e. ~31 hours an epoch. ELECTRA-base
+  is mid-sized, lighter in memory, already trained for query-passage relevance on MS MARCO,
+  and runs at 0.1 s/step here (20 min an epoch). One seed only (stated deviation, see plan
+  review): it is an offline labeller; seed variance is measured on the served models.
+- **D17 Click model parameters (Step 5): examination 1/k, click-if-examined E 0.60, S 0.30,
+  C 0.10, I 0.02, unjudged 0.05.** Why: ESCI has no clicks, so these are stated assumptions in
+  the usual PBM shape (steeply falling examination; E clearly above S above C). Unjudged
+  products get a low rate because ranking unjudged items highly is what an offline lower bound
+  cannot reward, and a high rate would let a ranker "win" online by promoting unjudged items.
+  The analytic power formula is checked by simulating 1,000 A/B tests at the computed size.
+- **D18 Assistant LLM = local Qwen/Qwen2.5-3B-Instruct (greedy) in this session; Claude
+  (claude-opus-5-5 via the Anthropic SDK, structured outputs for the plan) when credentials
+  are configured.** Why: no API key or `ant` login exists on this machine; the guide says the
+  evaluation, not the model, is the point. A 3B model is the largest that fits the shared GPU
+  comfortably. Grounding is enforced by code (citation and attribute checks), not trusted to
+  the model, so a smaller model shows the checks working.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
@@ -154,9 +217,63 @@ Paired against BM25: dense +0.0315 R@100 [0.0197, 0.0434], p = 0.0001; hybrid +0
 more than either alone. One third of exact products are still outside the top 100, which is the
 headroom Step 2b targets.
 
+Step 2b, fine-tuned bi-encoder (BGE-small + judged I hard negatives, seed 0):
+
+| Retriever | R@100 E | R@500 E | R@100 E+S | nDCG@10 |
+|---|---|---|---|---|
+| Fine-tuned bi-encoder | 0.6544 [0.6392, 0.6698] | 0.8152 [0.8021, 0.8280] | 0.5827 [0.5687, 0.5967] | 0.3598 [0.3470, 0.3726] |
+| Hybrid (fine-tuned + BM25) | 0.6930 [0.6783, 0.7074] | 0.8356 [0.8235, 0.8477] | 0.6124 [0.5985, 0.6259] | 0.3751 [0.3624, 0.3877] |
+
+Fine-tuning adds +0.038 R@100 over the off-the-shelf model; the fine-tuned hybrid is +0.108
+[0.099, 0.117] over BM25. Hard-negative variants and seeds: see below when finished.
+
+Step 3a, LambdaMART on 32 features, re-ranking the 100 candidates (3 seeds, val):
+
+| Ranker | nDCG@10 funnel | nDCG Task 1 | nDCG@10 Task 1 |
+|---|---|---|---|
+| Retrieval order (RRF) | 0.3744 [0.3616, 0.3871] | 0.8364 [0.8297, 0.8427] | 0.7210 [0.7118, 0.7300] |
+| LambdaMART, judged rows, seed 0 / 1 / 2 | 0.3981 / 0.3973 / 0.3990 | 0.8605 / 0.8604 / 0.8605 | 0.7627 / 0.7636 / 0.7632 |
+| LambdaMART, judged + unjudged as I (seed 0) | 0.4298 | 0.8188 | 0.6848 |
+
+Judged-only LambdaMART vs retrieval order (seed 0): funnel +0.0237 [0.0166, 0.0308], Task 1
++0.0241 [0.0201, 0.0282], both p = 0.0001.
+
+Step 2c, FAISS indexes for the fine-tuned embeddings (CPU, batch size 1, 8 threads, k = 100):
+
+| Index | Param | R@100 E | Overlap@100 with exact | p50 ms | p95 ms | Size MB | Build s |
+|---|---|---|---|---|---|---|---|
+| Flat (exact) | - | 0.6546 | 1.000 | 31.0 | 32.8 | 706 | 0 |
+| HNSW32 | efSearch 256 | 0.6459 | 0.983 | 1.9 | 3.0 | 831 | 91 |
+| HNSW32 | efSearch 512 | 0.6479 | 0.992 | 3.5 | 5.5 | 831 | 91 |
+| IVF-Flat 4096 | nprobe 16 | 0.5889 | 0.885 | 0.7 | 1.0 | 716 | 61 |
+| IVF-Flat 4096 | nprobe 64 | 0.6269 | 0.960 | 2.2 | 2.8 | 716 | 61 |
+
+(Full table incl. IVF-PQ and efSearch 128: `indexes/us/<name>/index_comparison.md`, copied to
+`results/step2_retrieval_us.md` at the end of Step 2.)
+
+Step 4 (first check, LambdaMART ranker, CPU, 100 sequential queries): p50 42.7 ms, p95 46.4 ms
+end to end (encode 12.7, BM25 17.0, ANN 1.0, fusion 4.5, features 14.5, rank 0.4 ms p95).
+
+Step 5 (simulator check, val, retrieval order vs LambdaMART): clicks@3 +5.1% relative; A/B
+needs 10,050 users per arm (simulated power 0.79 at that n), team-draft interleaving 8,085
+users in total (power 0.79): 2.5x fewer. The final comparison (LambdaMART vs student) is in
+Step 7.
+
 ## Work log
 
 - 2026-12-22: Rebuilt `data/processed/us` on the GPU PC; `results/step1_*.md` came out
   byte-identical (Step 1 is reproducible across machines). 21 tests pass.
 - 2026-12-22: Step 2a. `shopsearch.retrieval.{common,bm25,dense,fusion,evaluate}`. BM25 index
   (about 2 min), BGE-small corpus encoding (184 s on the 4090), train/val top-1000 runs.
+- 2026-12-22: Step 2b. First run stalled (GPU paging); switched to GradCache (D9). judged_i
+  seed 0 trained in 28 min. Screening of the other variants running.
+- 2026-12-22: Step 3a. Lexical matrices (2.5 min), features for 2.05M train / 227K val pairs
+  (4 min), LambdaMART 3 seeds (30 s). Union variant tested and rejected (D13).
+- 2026-12-22: GPU troubles: a second `none` run, a teacher smoke test and the FAISS query
+  encoder all on the GPU together made jobs page and stall (one ran 70 min to step 262/640 and
+  was stopped). Fixed by D14 and by encoding FAISS queries on the CPU. DeBERTa teacher
+  replaced (D16).
+- 2026-12-22: Step 6 code: `shopsearch.assistant` (LLM clients, plan/search/answer/check,
+  versioned prompts) and 25 plumbing tests with a mocked LLM and a fake searcher.
+- 2026-12-22: Steps 4-5 code written (pipeline, FastAPI app, A/B + interleaving simulator) and
+  unit-tested; FAISS comparison running on the fine-tuned embeddings.

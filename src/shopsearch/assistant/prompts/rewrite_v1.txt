@@ -1,0 +1,8 @@
+Rewrite this product search query as a short, natural request a shopper might type to a shopping
+assistant (one or two sentences, first person). Keep every product detail in the query (brand,
+size, colour, quantity, model numbers, negations such as "without" or "not"); add no new
+requirements.
+
+Query: {query}
+
+Return only the rewritten request.

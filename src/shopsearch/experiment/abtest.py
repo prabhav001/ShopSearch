@@ -166,16 +166,23 @@ def interleave_moments(
     return float(mu), float(var), probs, sign
 
 
-def simulate_interleaving(probs: np.ndarray, sign: np.ndarray, n: int, n_tests: int, rng) -> float:
-    rej = 0
+def interleaving_outcomes(probs: np.ndarray, sign: np.ndarray, n: int, rng) -> dict[str, np.ndarray]:
+    """Per-user outcomes for n simulated users: credited-click difference and preference
+    (+1 treatment wins, -1 control wins, 0 tie)."""
     nq, nd, _ = probs.shape
+    qi = rng.integers(0, nq, n)
+    di = rng.integers(0, nd, n)
+    clicks = rng.random((n, TOP)) < probs[qi, di]
+    d = (clicks * sign[qi, di]).sum(1)
+    return {"credited clicks": d, "preference": np.sign(d)}
+
+
+def simulate_interleaving(probs: np.ndarray, sign: np.ndarray, n: int, n_tests: int, rng, outcome: str) -> float:
+    rej = 0
     for _ in range(n_tests):
-        qi = rng.integers(0, nq, n)
-        di = rng.integers(0, nd, n)
-        p = probs[qi, di]
-        clicks = rng.random(p.shape) < p
-        d = (clicks * sign[qi, di]).sum(1)
-        z = d.mean() / (d.std(ddof=1) / np.sqrt(n))
+        d = interleaving_outcomes(probs, sign, n, rng)[outcome]
+        sd = d.std(ddof=1)
+        z = d.mean() / (sd / np.sqrt(n)) if sd > 0 else 0.0
         rej += abs(z) > sps.norm.ppf(0.975)
     return rej / n_tests
 
@@ -198,44 +205,40 @@ def run(
         rows.append(
             {
                 "metric": m,
-                "control mean": round(mc[m][0], 5),
-                "treatment mean": round(mt[m][0], 5),
+                "control mean": f"{mc[m][0]:.4f}",
+                "treatment mean": f"{mt[m][0]:.4f}",
                 "relative lift %": round(100 * (mt[m][0] - mc[m][0]) / mc[m][0], 2),
                 "users per arm (80% power)": int(np.ceil(n)) if np.isfinite(n) else None,
                 "total users": int(2 * np.ceil(n)) if np.isfinite(n) else None,
                 "simulated power at that n": round(power, 3),
-                f"MDE at {traffic_per_arm:,}/arm (abs)": round(float(mde), 5),
+                f"MDE at {traffic_per_arm:,}/arm (abs)": f"{float(mde):.4f}",
                 "MDE (relative %)": round(100 * float(mde) / mc[m][0], 2),
             }
         )
     ab = pl.DataFrame(rows)
     mu, var, probs, sign = interleave_moments(lc, lt, qids, alpha, rng)
-    n_il = Z**2 * var / mu**2 if mu != 0 else float("inf")
-    power_il = simulate_interleaving(probs, sign, int(np.ceil(n_il)), n_tests, rng) if n_il < 2e6 else float("nan")
+    big = interleaving_outcomes(probs, sign, 400_000, rng)  # moments of the preference outcome
+    il_rows = [
+        {"design": "A/B, clicks@3 (users in both arms)", "users needed": rows[0]["total users"], "simulated power": rows[0]["simulated power at that n"]},
+        {"design": "A/B, any click (users in both arms)", "users needed": rows[1]["total users"], "simulated power": rows[1]["simulated power at that n"]},
+    ]
+    n_ils = {}
+    for outcome, (m_, v_) in {
+        "credited clicks": (mu, var),
+        "preference": (float(big["preference"].mean()), float(big["preference"].var())),
+    }.items():
+        n_il = Z**2 * v_ / m_**2 if m_ != 0 else float("inf")
+        n_ils[outcome] = n_il
+        power_il = simulate_interleaving(probs, sign, int(np.ceil(n_il)), n_tests, rng, outcome) if n_il < 2e6 else float("nan")
+        il_rows.append({"design": f"team-draft interleaving, {outcome}", "users needed": int(np.ceil(n_il)), "simulated power": round(power_il, 3)})
+    il = pl.DataFrame(il_rows)
     best_ab = min(r["total users"] for r in rows if r["total users"])
-    il = pl.DataFrame(
-        [
-            {
-                "design": "A/B, clicks@3 (both arms)",
-                "users needed": rows[0]["total users"],
-                "simulated power": rows[0]["simulated power at that n"],
-            },
-            {
-                "design": "A/B, any click (both arms)",
-                "users needed": rows[1]["total users"],
-                "simulated power": rows[1]["simulated power at that n"],
-            },
-            {
-                "design": "team-draft interleaving (credited clicks)",
-                "users needed": int(np.ceil(n_il)),
-                "simulated power": round(power_il, 3),
-            },
-        ]
-    )
+    best_il = min(n_ils.values())
     info = {
         "interleaving_mean_d": mu,
-        "interleaving_share_treatment_wins": None,
-        "reduction_vs_best_ab": best_ab / np.ceil(n_il),
+        "treatment_win_minus_loss": float(big["preference"].mean()),
+        "tie_share": float((big["preference"] == 0).mean()),
+        "reduction_vs_best_ab": best_ab / np.ceil(best_il),
         "n_queries": len(qids),
     }
     return ab, il, info
@@ -263,7 +266,12 @@ def main(argv: list[str] | None = None) -> int:
         return df.rename({col: "score"}) if col != "score" else df
 
     ab, il, info = run(load(args.control, args.control_col), load(args.treatment, args.treatment_col), qrels, args.traffic, args.tests)
-    md = "\n".join([to_markdown(ab), "", to_markdown(il), "", f"Interleaving needs {info['reduction_vs_best_ab']:.1f}x fewer users than the better A/B metric."])
+    md = "\n".join([
+        to_markdown(ab), "", to_markdown(il), "",
+        f"Interleaving needs {info['reduction_vs_best_ab']:.1f}x fewer users than the better A/B metric. "
+        f"Treatment wins minus losses per interleaved user: {info['treatment_win_minus_loss']:.4f}; ties: {info['tie_share']:.1%}. "
+        f"Queries: {info['n_queries']:,}.",
+    ])
     print(md)
     if args.out:
         open(args.out, "w", encoding="utf-8").write(md + "\n")

@@ -1,0 +1,199 @@
+"""Steps 3b and 3c: cross-encoders over (query, product text) pairs.
+
+Teacher (3b): a mid-sized pretrained encoder fine-tuned for 4-way ESCI classification on the
+judged pairs of train queries. Ranking score = expected gain over the predicted classes,
+sum_c p(c) * gain(c) with gains E 1.0, S 0.1, C 0.01, I 0.
+
+Student (3c): a 6-layer encoder with two heads on the shared [CLS] vector, trained together:
+* ``cls`` head: cross-entropy on human labels (judged pairs only);
+* ``kd`` head: KL divergence to the teacher's class distribution, on judged pairs and on
+  unjudged top-100 candidates the teacher scored.
+Score = expected gain from one head's probabilities (which head is chosen on val).
+
+Both use the same text: the query, and the product ``text`` field (title | brand | color |
+bullets | description) truncated to ``max_len`` tokens.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import torch
+import torch.nn.functional as F
+from torch import nn
+from transformers import AutoModel, AutoTokenizer, get_linear_schedule_with_warmup
+
+CLASSES = ("E", "S", "C", "I")
+GAINS = torch.tensor([1.0, 0.1, 0.01, 0.0])
+CLASS_ID = {c: i for i, c in enumerate(CLASSES)}
+
+
+class PairModel(nn.Module):
+    """Encoder + one or more 4-way heads on the first token."""
+
+    def __init__(self, base: str, heads: tuple[str, ...] = ("cls",), dropout: float = 0.1):
+        super().__init__()
+        self.base = base
+        self.encoder = AutoModel.from_pretrained(base)
+        h = self.encoder.config.hidden_size
+        self.drop = nn.Dropout(dropout)
+        self.heads = nn.ModuleDict({n: nn.Linear(h, len(CLASSES)) for n in heads})
+
+    def forward(self, **enc) -> dict[str, torch.Tensor]:
+        out = self.encoder(**enc).last_hidden_state[:, 0]
+        out = self.drop(out)
+        return {n: head(out) for n, head in self.heads.items()}
+
+    def save(self, path: Path, meta: dict) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        torch.save(self.state_dict(), path / "model.pt")
+        (path / "meta.json").write_text(json.dumps({"base": self.base, "heads": list(self.heads), **meta}, indent=2))
+
+    @classmethod
+    def load(cls, path: Path, device: str = "cuda") -> tuple[PairModel, dict]:
+        meta = json.loads((path / "meta.json").read_text())
+        m = cls(meta["base"], tuple(meta["heads"]))
+        m.load_state_dict(torch.load(path / "model.pt", map_location="cpu"))
+        return m.to(device).eval(), meta
+
+
+def expected_gain(logits: torch.Tensor) -> torch.Tensor:
+    return logits.float().softmax(-1) @ GAINS.to(logits.device)
+
+
+class PairData:
+    """Query and product texts looked up by id, tokenised per batch."""
+
+    def __init__(self, queries: pl.DataFrame, products: pl.DataFrame):
+        self.q = dict(zip(queries["query_id"].to_list(), queries["query"].to_list(), strict=True))
+        self.p = dict(zip(products["product_id"].to_list(), products["text"].to_list(), strict=True))
+
+    def texts(self, qids, pids) -> tuple[list[str], list[str]]:
+        return [self.q[q] for q in qids], [self.p[p] or "" for p in pids]
+
+
+def tokenize(tok, queries: list[str], products: list[str], max_len: int, device: str):
+    enc = tok(
+        queries,
+        products,
+        truncation="only_second",
+        max_length=max_len,
+        padding=True,
+        return_tensors="pt",
+    )
+    return {k: v.to(device) for k, v in enc.items() if k in ("input_ids", "attention_mask", "token_type_ids")}
+
+
+def train_model(
+    model: PairModel,
+    tok,
+    data: PairData,
+    rows: pl.DataFrame,
+    *,
+    max_len: int,
+    batch_size: int,
+    lr: float,
+    epochs: float,
+    seed: int,
+    loss_fn,
+    log_every: int = 200,
+    device: str = "cuda",
+) -> dict:
+    """Generic loop. rows: query_id, product_id and whatever loss_fn needs (it gets the batch
+    frame and the head outputs). Returns timing info."""
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    model.to(device).train()
+    n = rows.height
+    steps_per_epoch = math.ceil(n / batch_size)
+    total = int(steps_per_epoch * epochs)
+    no_decay = ("bias", "LayerNorm.weight", "layernorm", "norm")
+    groups = [
+        {"params": [p for nme, p in model.named_parameters() if not any(k in nme for k in no_decay)], "weight_decay": 0.01},
+        {"params": [p for nme, p in model.named_parameters() if any(k in nme for k in no_decay)], "weight_decay": 0.0},
+    ]
+    opt = torch.optim.AdamW(groups, lr=lr)
+    sched = get_linear_schedule_with_warmup(opt, int(0.06 * total), total)
+    t0 = time.perf_counter()
+    step, running = 0, 0.0
+    while step < total:
+        order = rng.permutation(n)
+        for s in range(0, n, batch_size):
+            if step >= total:
+                break
+            b = rows[order[s : s + batch_size]]
+            qs, ps = data.texts(b["query_id"].to_list(), b["product_id"].to_list())
+            enc = tokenize(tok, qs, ps, max_len, device)
+            with torch.autocast(device, dtype=torch.bfloat16):
+                out = model(**enc)
+            loss = loss_fn(out, b)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            running += loss.item()
+            step += 1
+            if step % log_every == 0:
+                el = time.perf_counter() - t0
+                print(f"step {step}/{total} loss {running / log_every:.4f} {el / step:.3f} s/step eta {(total - step) * el / step / 60:.0f} min", flush=True)
+                running = 0.0
+    model.eval()
+    return {"steps": total, "train_seconds": round(time.perf_counter() - t0)}
+
+
+@torch.no_grad()
+def score_pairs(
+    model: PairModel,
+    tok,
+    data: PairData,
+    pairs: pl.DataFrame,
+    *,
+    max_len: int,
+    batch_size: int = 256,
+    device: str = "cuda",
+) -> dict[str, np.ndarray]:
+    """Logits of every head for every pair (sorted by text length for speed, then restored)."""
+    model.eval()
+    qs, ps = data.texts(pairs["query_id"].to_list(), pairs["product_id"].to_list())
+    order = np.argsort([len(q) + len(p) for q, p in zip(qs, ps, strict=True)])
+    outs: dict[str, list[np.ndarray]] = {h: [] for h in model.heads}
+    t0 = time.perf_counter()
+    for i, s in enumerate(range(0, len(order), batch_size)):
+        idx = order[s : s + batch_size]
+        enc = tokenize(tok, [qs[j] for j in idx], [ps[j] for j in idx], max_len, device)
+        with torch.autocast(device, dtype=torch.bfloat16):
+            out = model(**enc)
+        for h, v in out.items():
+            outs[h].append(v.float().cpu().numpy())
+        if i % 500 == 0 and i:
+            print(f"scored {s:,}/{len(order):,} pairs, {s / (time.perf_counter() - t0):.0f} pairs/s", flush=True)
+    res = {}
+    for h, chunks in outs.items():
+        arr = np.concatenate(chunks)
+        back = np.empty_like(arr)
+        back[order] = arr
+        res[h] = back
+    return res
+
+
+def logits_to_scores(logits: np.ndarray) -> np.ndarray:
+    p = torch.from_numpy(logits).softmax(-1).numpy()
+    return p @ GAINS.numpy()
+
+
+def load_tokenizer(base: str):
+    return AutoTokenizer.from_pretrained(base)
+
+
+def labels_tensor(b: pl.DataFrame, device: str) -> torch.Tensor:
+    return torch.tensor([CLASS_ID[c] for c in b["esci_label"].to_list()], device=device)
+
+
+def ce_loss(out: dict[str, torch.Tensor], b: pl.DataFrame, device: str = "cuda") -> torch.Tensor:
+    return F.cross_entropy(out["cls"].float(), labels_tensor(b, device))

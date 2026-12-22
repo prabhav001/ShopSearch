@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     pids = np.load(d / "product_ids.npy", allow_pickle=True)
     meta = json.loads((d / "meta.json").read_text())
     queries, qrels = load_split("val", args.locale)
-    enc = load_encoder(meta["model"])
+    enc = load_encoder(meta["model"], device="cpu")  # CPU: never compete with GPU jobs
     q = encode_queries(enc, queries["query"].to_list(), meta["prompt"])
     qids = queries["query_id"].to_numpy()
 

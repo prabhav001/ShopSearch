@@ -59,7 +59,7 @@ def encode_corpus(enc: SentenceTransformer, texts: list[str], bs: int = 256) -> 
 
 
 def exact_search(
-    q: np.ndarray, docs: np.ndarray | torch.Tensor, k: int, chunk: int = 1024
+    q: np.ndarray, docs: np.ndarray | torch.Tensor, k: int, chunk: int = 256
 ) -> tuple[np.ndarray, np.ndarray]:
     """Top-k inner product, exact. Uses the GPU when available."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -68,9 +68,10 @@ def exact_search(
     idx_out, sc_out = [], []
     for s in range(0, len(q), chunk):
         qq = torch.from_numpy(q[s : s + chunk]).to(device).to(d.dtype)
-        sc, ix = torch.topk((qq @ d.T).float(), k=k, dim=1)
+        # Top-k on the fp16 scores: a (256 x 482K) fp32 copy would add 0.5 GB on a shared GPU.
+        sc, ix = torch.topk(qq @ d.T, k=k, dim=1)
         idx_out.append(ix.cpu().numpy())
-        sc_out.append(sc.cpu().numpy())
+        sc_out.append(sc.float().cpu().numpy())
     return np.concatenate(idx_out), np.concatenate(sc_out)
 
 
@@ -101,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         (out / "meta.json").write_text(
             json.dumps({"model": args.model, "prompt": prompt, "doc_max_tokens": DOC_MAX_TOKENS})
         )
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()  # release the encoder's activation cache before the search
     docs = torch.from_numpy(emb).to("cuda" if torch.cuda.is_available() else "cpu")
 
     pids = corpus["product_id"].to_numpy()
