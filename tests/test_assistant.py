@@ -56,7 +56,7 @@ def test_twenty_fixed_requests_are_grounded(request_text):
 
 def test_hallucinated_id_is_caught_and_falls_back():
     trace = Assistant(MockLLM("hallucinate_id"), FakeSearcher()).run("running shoes")
-    assert trace["attempts"][0]["check"]["invalid_ids"] == ["B0NOTREAL0"]
+    assert set(trace["attempts"][0]["check"]["invalid_ids"]) == {"B0NOTREAL0", "card 42"}
     assert trace["status"] == "fallback"
     assert "B0NOTREAL0" not in trace["answer"]
 

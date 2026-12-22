@@ -105,7 +105,7 @@ class MockLLM:
         if self.behaviour == "abstain" or not cards:
             text = "I couldn't find a good match among the results."
         elif self.behaviour == "hallucinate_id":
-            text = f"Try {cards[0][1][:40]} [{cards[0][0]}] or the deluxe model [B0NOTREAL0]."
+            text = f"Try {cards[0][1][:40]} [{cards[0][0]}] or the deluxe model [B0NOTREAL0] or [42]."
         elif self.behaviour == "bad_attribute":
             text = f"The {cards[0][1][:40]} in purple leather [{cards[0][0]}] is a good pick."
         else:

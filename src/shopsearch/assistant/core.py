@@ -27,7 +27,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"  # v1 put product ids in the cards; the 1.5B model copied titles instead (D27)
 N_CARDS = 10
 MAX_BULLETS = 3
 BULLET_CHARS = 160
@@ -88,10 +88,12 @@ def prompt(name: str, version: str = PROMPT_VERSION, **kw) -> str:
     return text
 
 
-def format_cards(cards: list[dict]) -> str:
+def format_cards(cards: list[dict], numbered: bool = True) -> str:
+    """Cards for the answer prompt. Numbered (v2): the model cites [n], which code maps back to
+    the product id; small models copy short numbers far more reliably than 10-character ids."""
     out = []
-    for c in cards:
-        out.append(f"[{c['product_id']}] {c['title'] or ''}")
+    for i, c in enumerate(cards, 1):
+        out.append(f"[{i}] {c['title'] or ''}" if numbered else f"[{c['product_id']}] {c['title'] or ''}")
         meta = " | ".join(f"{k}: {c[k]}" for k in ("brand", "color") if c.get(k))
         if meta:
             out.append(f"  {meta}")
@@ -156,6 +158,23 @@ def merge_results(lists: list[list[dict]], n: int = N_CARDS) -> list[dict]:
     return out
 
 
+NUM_CITE_RE = re.compile(r"\[(\d{1,2})\]")
+
+
+def resolve_citations(answer: str, cards: list[dict]) -> tuple[str, list[str]]:
+    """Replace [n] card numbers with [product_id]; return the text and out-of-range numbers."""
+    bad = []
+
+    def sub(m: re.Match) -> str:
+        n = int(m.group(1))
+        if 1 <= n <= len(cards):
+            return f"[{cards[n - 1]['product_id']}]"
+        bad.append(f"card {n}")
+        return m.group(0)
+
+    return NUM_CITE_RE.sub(sub, answer), bad
+
+
 class Assistant:
     def __init__(self, llm, searcher: Searcher, k_per_query: int = 10):
         self.llm = llm
@@ -170,7 +189,13 @@ class Assistant:
         trace["plan_raw"] = c.text
         try:
             plan = Plan.model_validate(json.loads(c.text))
-            queries = [q.strip() for q in plan.queries if q.strip()][:3] or [request]
+            raw = [q.strip() for q in plan.queries if q.strip()][:3]
+            # Code check (as for the evaluation rewrites): drop planned queries that add a
+            # number, colour, material or size word the request does not contain.
+            from shopsearch.assistant.evaluate import faithful
+
+            queries = [q for q in raw if faithful(request, q)[0]] or [request]
+            trace["plan_dropped"] = [q for q in raw if q not in queries]
             trace["plan_valid"] = True
         except (json.JSONDecodeError, ValidationError):
             queries = [request]
@@ -185,7 +210,9 @@ class Assistant:
         trace["tokens"]["in"] += c.input_tokens
         trace["tokens"]["out"] += c.output_tokens
         trace["timings_ms"]["answer"] = trace["timings_ms"].get("answer", 0.0) + c.seconds * 1000
-        return c.text
+        text, bad = resolve_citations(c.text, cards)
+        trace.setdefault("bad_card_numbers", []).append(bad)
+        return text
 
     def run(self, request: str) -> dict:
         t0 = time.perf_counter()
@@ -204,17 +231,22 @@ class Assistant:
         for attempt in range(2):
             ans = self.answer(request, cards, trace, feedback)
             chk = check_answer(ans, cards)
+            bad = trace["bad_card_numbers"][-1]
+            if bad:  # an out-of-range card number is an invalid citation
+                chk.invalid_ids += bad
+                chk.n_citations += len(bad)
+                chk.ok = False
             attempts.append({"answer": ans, "check": chk.__dict__})
             if chk.ok:
                 final, status = ans, "ok" if attempt == 0 else "regenerated"
                 break
             problems = []
             if chk.invalid_ids:
-                problems.append(f"these ids are not in the product cards: {', '.join(chk.invalid_ids)}")
+                problems.append(f"these citations are not product cards: {', '.join(chk.invalid_ids)}")
             for u in chk.unsupported:
                 problems.append(f"'{u['attribute']}' is not in the card of {', '.join(u['cited'])}")
             if not chk.n_citations and not chk.abstained:
-                problems.append("recommendations must cite a product id in square brackets")
+                problems.append("write the card number in square brackets after each product you recommend, like [2]")
             feedback = "; ".join(problems)
         trace["timings_ms"]["check"] = (time.perf_counter() - t) * 1000 - trace["timings_ms"].get("answer", 0.0)
         if final is None:
