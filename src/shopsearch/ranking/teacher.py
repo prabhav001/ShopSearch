@@ -135,6 +135,23 @@ def cmd_score(splits: list[str], locale: str, name: str = "teacher") -> None:
     tok = load_tokenizer(meta["base"])
     products = load_corpus(locale)
     for split in splits:
+        if split == "filter_pool":  # v2 item 2: the learned filter's pool sample (train queries)
+            queries, _ = load_split("train", locale)
+            pairs = pl.read_parquet(runs_dir(locale) / "filter_pool_train.parquet")
+            logits = score_pairs(
+                model,
+                tok,
+                PairData(queries, products),
+                pairs,
+                max_len=meta["max_len"],
+                batch_size=256,
+            )["cls"]
+            out = pairs.with_columns(
+                [pl.Series(f"logit_{c}", logits[:, i]) for i, c in enumerate(CLASSES)]
+            )
+            out.write_parquet(runs_dir(locale) / f"{name}_{split}.parquet")
+            print(split, out.shape)
+            continue
         if split == "extra":
             from shopsearch.data_large import load_extra, training_products
 
