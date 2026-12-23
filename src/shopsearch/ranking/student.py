@@ -63,7 +63,24 @@ def stack_slice_ids(locale: str = "us") -> set[int]:
     return set(pick.tolist())
 
 
-def student_dir(seed: int):
+N_FOLDS = 5
+FOLD_SEED = 11  # v2 item 5: out-of-fold students over all train queries
+
+
+def fold_of_train(locale: str = "us") -> dict[int, int]:
+    queries, _ = load_split("train", locale)
+    ids = np.sort(queries["query_id"].to_numpy())
+    folds = np.random.default_rng(FOLD_SEED).permutation(ids.size) % N_FOLDS
+    return dict(zip(ids.tolist(), folds.tolist(), strict=True))
+
+
+def fold_ids(fold: int, locale: str = "us") -> set[int]:
+    return {q for q, f in fold_of_train(locale).items() if f == fold}
+
+
+def student_dir(seed: int, fold: int | None = None):
+    if fold is not None:
+        return models_dir() / f"student_f{fold}_s{seed}"
     return models_dir() / f"student_s{seed}"
 
 
@@ -117,10 +134,14 @@ def extra_rows(locale: str, teacher_name: str, seed: int = 0) -> pl.DataFrame:
     return pl.concat([judged, unj])
 
 
-def training_rows(locale: str, teacher_name: str = "teacher") -> pl.DataFrame:
+def training_rows(
+    locale: str, teacher_name: str = "teacher", fold: int | None = None
+) -> pl.DataFrame:
+    """Teacher-scored train rows. fold=None: all train queries except the v1 stack slice;
+    fold=k: all train queries except fold k (v2 item 5, out-of-fold students)."""
     teacher = pl.read_parquet(runs_dir(locale) / f"{teacher_name}_train.parquet")
     _, qrels = load_split("train", locale)
-    held = stack_slice_ids(locale)
+    held = stack_slice_ids(locale) if fold is None else fold_ids(fold, locale)
     teacher = teacher.filter(~pl.col("query_id").is_in(list(held)))
     return teacher.join(
         qrels.select("query_id", "product_id", "esci_label"),
@@ -130,11 +151,15 @@ def training_rows(locale: str, teacher_name: str = "teacher") -> pl.DataFrame:
 
 
 def cmd_train(
-    seeds: list[int], locale: str, teacher_name: str = "teacher", extra: bool = False
+    seeds: list[int],
+    locale: str,
+    teacher_name: str = "teacher",
+    extra: bool = False,
+    fold: int | None = None,
 ) -> None:
     """extra (v2 item 1, D30): stage 1 = reduced + extra rows, stage 2 = reduced rows only."""
     queries, _ = load_split("train", locale)
-    rows = training_rows(locale, teacher_name)
+    rows = training_rows(locale, teacher_name, fold)
     if extra:
         from shopsearch.data_large import load_extra, training_products
 
@@ -162,9 +187,9 @@ def cmd_train(
             model, tok, data, rows, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=EPOCHS,
             seed=seed, loss_fn=make_loss(),
         )  # fmt: skip
-        info = {**info, "teacher": teacher_name, "extra": extra, "stages": stages}
+        info = {**info, "teacher": teacher_name, "extra": extra, "stages": stages, "fold": fold}
         model.save(
-            student_dir(seed),
+            student_dir(seed, fold),
             {
                 "max_len": MAX_LEN,
                 "batch": BATCH,
@@ -178,27 +203,51 @@ def cmd_train(
         print("saved student", seed, info, flush=True)
 
 
-def cmd_score(seeds: list[int], split: str, locale: str, allow_test: bool = False) -> None:
+def cmd_score(
+    seeds: list[int], split: str, locale: str, allow_test: bool = False, fold: int | None = None
+) -> None:
     queries, _ = load_split(split, locale, allow_test=allow_test)
     data = PairData(queries, load_corpus(locale))
     pairs = pl.read_parquet(features_path(split, locale), columns=["query_id", "product_id"])
-    if split == "train":  # only the held-out stack slice is needed (and is out-of-sample)
-        pairs = pairs.filter(pl.col("query_id").is_in(list(stack_slice_ids(locale))))
+    if split == "train":  # only queries this student never saw (out-of-sample)
+        held = stack_slice_ids(locale) if fold is None else fold_ids(fold, locale)
+        pairs = pairs.filter(pl.col("query_id").is_in(list(held)))
     for seed in seeds:
-        model, meta = PairModel.load(student_dir(seed))
+        model, meta = PairModel.load(student_dir(seed, fold))
         tok = load_tokenizer(meta["base"])
         logits = score_pairs(model, tok, data, pairs, max_len=meta["max_len"], batch_size=512)
         out = pairs.with_columns(
             pl.Series("student_cls", logits_to_scores(logits["cls"])),
             pl.Series("student_kd", logits_to_scores(logits["kd"])),
         )
-        out.write_parquet(runs_dir(locale) / f"student_s{seed}_{split}.parquet")
-        print(split, seed, out.shape)
+        name = f"student_s{seed}" if fold is None else f"student_f{fold}_s{seed}"
+        out.write_parquet(runs_dir(locale) / f"{name}_{split}.parquet")
+        print(split, seed, fold, out.shape, flush=True)
+
+
+def cmd_assemble(seed: int, locale: str = "us") -> None:
+    """Out-of-fold train scores (each fold scored by the student that did not see it) and the
+    5-student average on val -> student_oof_s{seed}_{train,val}.parquet."""
+    d = runs_dir(locale)
+    train = pl.concat(
+        [pl.read_parquet(d / f"student_f{f}_s{seed}_train.parquet") for f in range(N_FOLDS)]
+    )
+    val = (
+        pl.concat(
+            [pl.read_parquet(d / f"student_f{f}_s{seed}_val.parquet") for f in range(N_FOLDS)]
+        )
+        .group_by("query_id", "product_id")
+        .agg(pl.col("student_cls").mean(), pl.col("student_kd").mean())
+    )
+    train.write_parquet(d / f"student_oof_s{seed}_train.parquet")
+    val.write_parquet(d / f"student_oof_s{seed}_val.parquet")
+    print("assembled", train.shape, val.shape)
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Distilled student (Step 3c)")
-    p.add_argument("cmd", choices=["train", "score"])
+    p.add_argument("cmd", choices=["train", "score", "assemble"])
+    p.add_argument("--fold", type=int, default=None, help="v2 item 5: out-of-fold student k (0-4)")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p.add_argument("--splits", nargs="+", default=["val"])
     p.add_argument("--locale", default="us")
@@ -208,10 +257,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     if args.cmd == "train":
-        cmd_train(args.seeds, args.locale, args.teacher, args.extra)
+        cmd_train(args.seeds, args.locale, args.teacher, args.extra, args.fold)
+    elif args.cmd == "assemble":
+        for seed in args.seeds:
+            cmd_assemble(seed, args.locale)
     else:
         for s in args.splits:
-            cmd_score(args.seeds, s, args.locale, allow_test=s == "test")
+            cmd_score(args.seeds, s, args.locale, allow_test=s == "test", fold=args.fold)
     return 0
 
 
