@@ -34,7 +34,7 @@ The same table, with a status dropdown, is in the build guide.
 | 2 | Miss audit first (done, D31), then deeper re-ranking (300-500 candidates) with a learned filter, then a typo (char n-gram) channel; brand channel dropped by the audit | 2, 3 | Recall@100 and funnel nDCG@10 up on val | audit done |
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | qwen2.5-coder:32b judge measured: kappa 0.25, too weak (D44) |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | DeBERTa-v3-large training (D38), ~7 h |
-| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | stacker design accepted on v1 (+0.010 to +0.013, D36); 5-fold students next |
+| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | stacker on 5-fold students accepted: val funnel 0.4352 (D46); listwise loss and uncertainty band not yet tried |
 | 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | accepted on v1 features (+0.0072 funnel, D33); negation slice barely moved |
 | 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | candidates built (D40), queued |
 | 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
@@ -432,6 +432,17 @@ Each entry: what was decided, why, and what would change the decision.
   for any model, but a judge that agrees with humans on E only half the time would move the
   funnel metric by its own errors. Next: a stronger general instruction model (a coder model is
   not built for this), or an API model; the harness (`shopsearch.judge`) is ready for either.
+
+- **D45 (v2 item 2) Cheap learned filter rejected for good.** Trained on teacher_x labels of
+  3,000 train queries x 500 pool candidates (1.5M pairs): Recall@100 0.6977 vs 0.6993 for RRF
+  (-0.0016 [-0.0078, 0.0045], p = 0.61). With only ranks and scores as inputs it learns RRF
+  again (rank_dense carries 82% of its gain). The depth gain (80.7% of E in the top 300) needs
+  the full features on 300 candidates; next step for item 2 is to measure that, and its cost.
+- **D46 (v2 item 5) v2 stacker accepted: funnel nDCG@10 0.4352 on val.** LambdaMART v2 with
+  context (0.4207, seed 0) + stacker on its top 20 using out-of-fold students (5 folds, each
+  started from one extra-data stage 1; trained on 16,981 train queries): +0.0144
+  [0.0087, 0.0202], p = 0.0001. The plain cascade adds only +0.0028 (p = 0.42). Against the v1
+  served system on val (0.4119) the v2 pipeline is +0.023. Fold students took ~13 min each.
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
