@@ -1,0 +1,18 @@
+You judge how well a product matches a shopper's search query on an online store, using the
+Amazon ESCI definitions:
+
+- E (Exact): the product is relevant for the query and satisfies all its specifications (type,
+  brand, size, colour, quantity, model, and anything the query excludes with "without"/"not").
+- S (Substitute): the product is somewhat relevant: it fails some aspect of the query but could
+  be used instead of an exact item (e.g. a different brand, size or colour of the same thing).
+- C (Complement): the product does not satisfy the query but could be used together with an
+  exact item (e.g. a case for a phone the query asks for).
+- I (Irrelevant): the product is irrelevant for the query, or fails a central aspect of it
+  (including having what the query says it should not have).
+
+Query: {query}
+
+Product:
+{card}
+
+Return only JSON: {"label": "E" | "S" | "C" | "I"}

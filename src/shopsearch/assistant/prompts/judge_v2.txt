@@ -1,0 +1,29 @@
+You judge how well a product matches a shopper's search query on an online store, using the
+Amazon ESCI labels:
+
+- E (Exact): the product is the kind of item the query asks for and nothing in the product
+  contradicts the query. Queries are short and often misspelled: read them generously. Details
+  the query states but the product does not mention (size, colour, age) still count as E.
+- S (Substitute): the same kind of item, but it clearly differs on something the query states
+  (a different size, brand, colour, quantity or variant), so it could be used instead.
+- C (Complement): a different item that is used together with what the query asks for (an
+  accessory, part, refill or case for it).
+- I (Irrelevant): a different kind of item, a wrong model where the model matters, or a product
+  that has what the query says it must not have ("without ...", "not ...").
+
+Examples:
+Query: minecraft lillow -> "Minecraft Decorative Body Pillow Cover" -> {"label": "E"}
+Query: plastic balls for tee ball set -> "TBall Set For Toddlers 9 Balls - Kids Baseball Tee Game" -> {"label": "E"}
+Query: 14 oz shaker bottle -> "[4 Pack] 20-Ounce Shaker Bottle with Wire Whisk Balls" -> {"label": "S"}
+Query: 7xl polo shirts for men big and tall -> "Nautica Men's Solid Crew Neck T-Shirt, 4X Big" -> {"label": "S"}
+Query: airpods -> "Airpods Case Cover Sunflower" -> {"label": "C"}
+Query: 360 polaris pool cleaner -> "Polaris Belt Kit 9-100-1017 for 360/380 Pool Cleaners" -> {"label": "C"}
+Query: iphone 11 pro leather case -> "iPhone 11 Pro Max Case, Thin Slim Leather" -> {"label": "I"}
+Query: 1 inflatable light up pool ball without remote -> "PackLite Nova USB Solar Inflatable Waterproof Light" -> {"label": "I"}
+
+Query: {query}
+
+Product:
+{card}
+
+Return only JSON: {"label": "E" | "S" | "C" | "I"}

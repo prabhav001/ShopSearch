@@ -1,0 +1,146 @@
+"""Version 2, item 3: an LLM judge for products nobody judged.
+
+    SHOPSEARCH_LLM=ollama python -m shopsearch.judge validate --n 1000     # agreement with humans
+
+The funnel metric counts unjudged products as irrelevant, so a system that finds good products
+Amazon never judged looks worse ("sun dress" scores 0 with five sundresses on top). Before an LLM
+may label unjudged products, it labels judged val pairs and its agreement with the human ESCI
+labels is measured (accuracy, Cohen's kappa, confusion matrix, gain-weighted error). Prompt:
+assistant/prompts/judge_v1.txt; product card = title, brand, colour, first 3 bullets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import polars as pl
+
+from shopsearch.assistant.core import format_cards, prompt
+from shopsearch.assistant.llm import make_llm
+from shopsearch.data import load_split, to_markdown
+from shopsearch.metrics import ESCI_GAINS
+from shopsearch.paths import results_dir
+from shopsearch.retrieval.common import load_corpus, runs_dir
+
+LABELS = ("E", "S", "C", "I")
+SCHEMA = {
+    "type": "object",
+    "properties": {"label": {"type": "string", "enum": list(LABELS)}},
+    "required": ["label"],
+}
+PROMPT_VERSION = "v2"  # v1 was too strict about E (D44)
+WORKERS = 4
+
+
+def card_of(row: dict) -> str:
+    # format_cards numbers its cards; the judge sees one card, so drop the "[1] " prefix
+    return format_cards([row], numbered=True)[4:]
+
+
+def judge_pairs(
+    llm,
+    pairs: pl.DataFrame,
+    queries: dict[int, str],
+    products: dict[str, dict],
+    version: str = PROMPT_VERSION,
+) -> list[str | None]:
+    def one(qid_pid):
+        qid, pid = qid_pid
+        p = prompt("judge", version=version, query=queries[qid], card=card_of(products[pid]))
+        try:
+            c = llm.complete_json(p, SCHEMA, max_tokens=20)
+            lab = json.loads(c.text).get("label")
+            return lab if lab in LABELS else None
+        except Exception:  # noqa: BLE001 - a failed call is counted as missing, never guessed
+            return None
+
+    with ThreadPoolExecutor(WORKERS) as ex:
+        return list(ex.map(one, pairs.select("query_id", "product_id").iter_rows()))
+
+
+def kappa(a: list[str], b: list[str]) -> float:
+    a, b = np.array(a), np.array(b)
+    po = (a == b).mean()
+    pe = sum((a == lab).mean() * (b == lab).mean() for lab in LABELS)
+    return float((po - pe) / (1 - pe))
+
+
+def validate(n: int, seed: int = 0, split: str = "val", version: str = PROMPT_VERSION) -> None:
+    """Prompt development uses split="train"; the reported agreement uses val, run once."""
+    queries, qrels = load_split(split)
+    per = n // len(LABELS)
+    sample = pl.concat(
+        [qrels.filter(pl.col("esci_label") == lab).sample(n=per, seed=seed) for lab in LABELS]
+    )
+    prods = load_corpus(columns=["product_id", "title", "brand", "color", "bullets"]).filter(
+        pl.col("product_id").is_in(sample["product_id"].to_list())
+    )
+    products = {r["product_id"]: r for r in prods.iter_rows(named=True)}
+    qtext = dict(zip(queries["query_id"].to_list(), queries["query"].to_list(), strict=True))
+    llm = make_llm()
+    t0 = time.perf_counter()
+    labels = judge_pairs(llm, sample, qtext, products, version)
+    secs = time.perf_counter() - t0
+    out = sample.with_columns(pl.Series("llm_label", labels, dtype=pl.String))
+    out.write_parquet(runs_dir() / f"judge_validation_{split}_{version}.parquet")
+    ok = out.filter(pl.col("llm_label").is_not_null())
+    human, llm_l = ok["esci_label"].to_list(), ok["llm_label"].to_list()
+    acc = float(np.mean(np.array(human) == np.array(llm_l)))
+    gain_err = float(
+        np.mean([abs(ESCI_GAINS[h] - ESCI_GAINS[m]) for h, m in zip(human, llm_l, strict=True)])
+    )
+    conf = (
+        ok.group_by("esci_label", "llm_label")
+        .len()
+        .pivot(on="llm_label", index="esci_label", values="len")
+        .fill_null(0)
+    )
+    conf = conf.select("esci_label", *[c for c in LABELS if c in conf.columns]).sort(
+        pl.col("esci_label").replace_strict({k: i for i, k in enumerate(LABELS)})
+    )
+    # binary view used by the funnel metric: is it E?
+    e_prec = (
+        float(np.mean([h == "E" for h, m in zip(human, llm_l, strict=True) if m == "E"]))
+        if "E" in llm_l
+        else float("nan")
+    )
+    e_rec = float(np.mean([m == "E" for h, m in zip(human, llm_l, strict=True) if h == "E"]))
+    md = [
+        f"# Version 2, item 3: LLM judge agreement with human ESCI labels ({split}, {len(human):,} of {n:,} pairs labelled)",
+        "",
+        f"Judge: `{getattr(llm, 'name', '?')}`, prompt judge_{version}, {per} pairs per human label "
+        f"(stratified, seed {seed}); {n - len(human)} calls failed or returned no label; {secs / n:.2f} s per pair "
+        f"with {WORKERS} parallel requests. Generated by `python -m shopsearch.judge validate`.",
+        "",
+        f"Accuracy {acc:.1%}; Cohen's kappa {kappa(human, llm_l):.3f}; mean |gain error| {gain_err:.3f} "
+        f"(ESCI gains E 1, S 0.1, C 0.01, I 0); judge says E: precision {e_prec:.1%}, recall {e_rec:.1%} against human E.",
+        "",
+        "Confusion (rows: human label, columns: judge label):",
+        "",
+        to_markdown(conf),
+        "",
+    ]
+    (results_dir() / f"v2_item3_judge_{split}_{version}_us.md").write_text(
+        "\n".join(md), encoding="utf-8"
+    )
+    print("\n".join(md))
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="LLM judge (v2 item 3)")
+    p.add_argument("cmd", choices=["validate"])
+    p.add_argument("--n", type=int, default=1000)
+    p.add_argument("--split", default="val", choices=["train", "val"])
+    p.add_argument("--version", default=PROMPT_VERSION)
+    args = p.parse_args(argv)
+    validate(args.n, split=args.split, version=args.version)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

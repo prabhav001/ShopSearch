@@ -32,7 +32,7 @@ The same table, with a status dropdown, is in the build guide.
 |---|---|---|---|---|
 | 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | CPU part done 2026-12-23; GPU part waits for the WSL job to pause |
 | 2 | Miss audit first (done, D31), then deeper re-ranking (300-500 candidates) with a learned filter, then a typo (char n-gram) channel; brand channel dropped by the audit | 2, 3 | Recall@100 and funnel nDCG@10 up on val | audit done |
-| 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
+| 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | qwen2.5-coder:32b judge measured: kappa 0.25, too weak (D44) |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | DeBERTa-v3-large training (D38), ~7 h |
 | 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | stacker design accepted on v1 (+0.010 to +0.013, D36); 5-fold students next |
 | 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | accepted on v1 features (+0.0072 funnel, D33); negation slice barely moved |
@@ -422,6 +422,16 @@ Each entry: what was decided, why, and what would change the decision.
   dish") where the 1.5B model added constraints. Clients: `OllamaLLM`, `OpenAICompatLLM`,
   `ClaudeLLM` (`assistant.llm`); settings from env / git-ignored `.env`. Caveat: other users of
   that server who use long contexts and our 4K requests will make it reload the model (~7 s).
+
+- **D44 (v2 item 3) The qwen2.5-coder:32b judge is too weak to fill unjudged labels; not used
+  for metrics yet.** Prompt v1 (strict ESCI definitions) under-called E (recall 38% on 200 train
+  pairs); prompt v2 (lenient E as annotators use it, 8 train examples) on train: accuracy 46.5%,
+  kappa 0.287. Measured once on 1,000 stratified val pairs: accuracy 44.0%, kappa 0.253, judge-E
+  precision 50.4% / recall 49.6% (`results/v2/v2_item3_judge_val_v2_us.md`). For scale: the
+  fine-tuned teacher's class-balanced accuracy on val is 55.1% (E 69%), so ESCI labels are noisy
+  for any model, but a judge that agrees with humans on E only half the time would move the
+  funnel metric by its own errors. Next: a stronger general instruction model (a coder model is
+  not built for this), or an API model; the harness (`shopsearch.judge`) is ready for either.
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
