@@ -370,6 +370,14 @@ Each entry: what was decided, why, and what would change the decision.
   on ~380 queries chose 139 / 46 / 3 trees: trained on only ~2,500 queries, it is still fragile,
   which the 5-fold out-of-fold students (every train query) are meant to fix.
 
+- **D37 (v2 item 1) Student with the extra data accepted; out-of-fold students start from one
+  shared extra-only stage.** The two-stage student (teacher_x labels) vs v1, seed 0, val:
+  Task 1 nDCG 0.8701 -> 0.8744 (+0.0043 [0.0012, 0.0075], p = 0.008); funnel nDCG@10 0.4069 ->
+  0.4116 (+0.0047 [-0.0009, 0.0102], p = 0.10) on each version's own candidates. For item 5's
+  five out-of-fold students, stage 1 runs once on the extra queries only (no reduced train query,
+  so no fold sees its own queries) and each fold runs stage 2 from it: ~1.5 h of GPU instead of
+  ~4 h for five full two-stage runs.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):

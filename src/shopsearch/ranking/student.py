@@ -156,8 +156,13 @@ def cmd_train(
     teacher_name: str = "teacher",
     extra: bool = False,
     fold: int | None = None,
+    extra_only: bool = False,
+    init: str | None = None,
 ) -> None:
-    """extra (v2 item 1, D30): stage 1 = reduced + extra rows, stage 2 = reduced rows only."""
+    """extra (v2 item 1, D30): stage 1 = reduced + extra rows, stage 2 = reduced rows only.
+    extra_only (needs extra): train only a stage 1 on the extra queries' rows, saved as
+    student_xpre_s<seed>; it has seen no reduced train query, so it can start every
+    out-of-fold student. init: start from that saved student (stage 2 only)."""
     queries, _ = load_split("train", locale)
     rows = training_rows(locale, teacher_name, fold)
     if extra:
@@ -173,9 +178,25 @@ def cmd_train(
     tok = load_tokenizer(BASE)
     for seed in seeds:
         torch.manual_seed(seed)
-        model = PairModel(BASE, ("cls", "kd"))
+        if init:
+            model, _ = PairModel.load(models_dir() / init, device="cpu")
+            model.train()
+        else:
+            model = PairModel(BASE, ("cls", "kd"))
         stages = {}
-        if extra:
+        if extra_only:
+            xrows = extra_rows(locale, teacher_name, seed)
+            info = train_model(
+                model, tok, data, xrows, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=1.0,
+                seed=seed, loss_fn=make_loss(),
+            )  # fmt: skip
+            model.save(
+                models_dir() / f"student_xpre_s{seed}",
+                {"max_len": MAX_LEN, "seed": seed, "teacher": teacher_name, **info},
+            )
+            print("saved extra-only stage 1", seed, info, flush=True)
+            continue
+        if extra and not init:
             xrows = extra_rows(locale, teacher_name, seed)
             rows1 = pl.concat([rows.select(xrows.columns), xrows])
             print(f"stage 1: {rows1.height:,} rows ({xrows.height:,} extra)", flush=True)
@@ -187,7 +208,14 @@ def cmd_train(
             model, tok, data, rows, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=EPOCHS,
             seed=seed, loss_fn=make_loss(),
         )  # fmt: skip
-        info = {**info, "teacher": teacher_name, "extra": extra, "stages": stages, "fold": fold}
+        info = {
+            **info,
+            "teacher": teacher_name,
+            "extra": extra,
+            "stages": stages,
+            "fold": fold,
+            "init": init,
+        }
         model.save(
             student_dir(seed, fold),
             {
@@ -248,6 +276,10 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Distilled student (Step 3c)")
     p.add_argument("cmd", choices=["train", "score", "assemble"])
     p.add_argument("--fold", type=int, default=None, help="v2 item 5: out-of-fold student k (0-4)")
+    p.add_argument(
+        "--extra-only", action="store_true", help="stage 1 on the extra queries only (with --extra)"
+    )
+    p.add_argument("--init", default=None, help="start from this saved student (models/<name>)")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p.add_argument("--splits", nargs="+", default=["val"])
     p.add_argument("--locale", default="us")
@@ -257,7 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = p.parse_args(argv)
     if args.cmd == "train":
-        cmd_train(args.seeds, args.locale, args.teacher, args.extra, args.fold)
+        cmd_train(
+            args.seeds, args.locale, args.teacher, args.extra, args.fold, args.extra_only, args.init
+        )
     elif args.cmd == "assemble":
         for seed in args.seeds:
             cmd_assemble(seed, args.locale)
