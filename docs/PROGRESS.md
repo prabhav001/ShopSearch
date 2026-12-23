@@ -397,6 +397,21 @@ Each entry: what was decided, why, and what would change the decision.
   with expected gain < 0.02 may be negatives (judged I stay eligible). Queued after item 5
   (`scripts/v2_item7_chain.sh`).
 
+- **D41 (v2 item 4) Bug: DeBERTa-v3-large trained in fp16 weights and diverged to NaN; fixed.**
+  The first DeBERTa run (16:52-19:26, ~2.5 GPU hours) had loss NaN from step 1: transformers 5
+  keeps a checkpoint's stored dtype, and deberta-v3-large is stored in fp16, so AdamW updated
+  fp16 weights and overflowed (ELECTRA and MiniLM are stored in fp32, which is why every earlier
+  model trained). My speed benchmark checked timings, not loss values, so it did not catch it.
+  Fixes: cross-encoders always load in fp32 (bf16 only for compute), and `train_model` now
+  stops at the first non-finite loss. Verified: loss 1.52 -> 1.25 in 30 steps; relaunched 19:5x.
+  Also: a NaN debug run started while the filter-pool scoring held most GPU memory pushed the
+  GPU to 24 GB and paging; stopped after ~15 min. Check free memory before any extra GPU job.
+- **D42 (v2 items 1 + 6) v2 retriever + cross-fitted LambdaMART with context features.** Val,
+  3 seeds, each version on its own candidates: funnel nDCG@10 v1 0.4126 -> v2 0.4198
+  (+0.0072 [0.0034, 0.0111], p = 0.0003; seeds 0.4190-0.4207); Task 1 0.8634 -> 0.8640
+  (+0.0006, p = 0.59). The gain is the retriever's (more E products among the candidates).
+  LambdaMART alone now scores above the v1 teacher on all 100 candidates (0.412).
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):

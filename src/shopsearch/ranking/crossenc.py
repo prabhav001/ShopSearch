@@ -42,7 +42,9 @@ class PairModel(nn.Module):
     def __init__(self, base: str, heads: tuple[str, ...] = ("cls",), dropout: float = 0.1):
         super().__init__()
         self.base = base
-        self.encoder = AutoModel.from_pretrained(base)
+        # fp32 master weights: transformers 5 keeps a checkpoint's stored dtype, and
+        # deberta-v3-large is stored in fp16, which overflowed to NaN in training (D41).
+        self.encoder = AutoModel.from_pretrained(base, dtype=torch.float32)
         h = self.encoder.config.hidden_size
         self.drop = nn.Dropout(dropout)
         self.heads = nn.ModuleDict({n: nn.Linear(h, len(CLASSES)) for n in heads})
@@ -196,7 +198,10 @@ def train_model(
             opt.step()
             sched.step()
             opt.zero_grad(set_to_none=True)
-            running += loss.item()
+            lv = loss.item()
+            if not math.isfinite(lv):  # a NaN step corrupts the weights: stop at once (D41)
+                raise RuntimeError(f"non-finite loss {lv} at step {step}; aborting training")
+            running += lv
             step += 1
             if step % log_every == 0:
                 el = time.perf_counter() - t0
