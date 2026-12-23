@@ -454,6 +454,16 @@ Each entry: what was decided, why, and what would change the decision.
   filled in, always reported next to the lower bound, never in place of it. The assistant
   (item 8) will compare both models on val requests.
 
+- **D48 (v2 item 7) First mining run filtered out almost everything; rerun with P(I) > 0.7.**
+  The teacher scored the 1,931,855 mined candidates (top 30 of the retriever, judged E/S/C
+  removed): argmax E 44.8%, S 29.7%, C 6.0%, I 19.5%; median expected gain 0.39. So naive mining
+  of the retriever's top results would mostly have used *relevant* products as negatives: the
+  false-negative trap, measured. My first cut ("expected gain < 0.02", set without looking at
+  the distribution) kept 192 candidates, so that retrain (5,531 s) was effectively the
+  judged-I recipe again: val R@100 0.6763 vs 0.6743, hybrid 0.7002 vs 0.7009 (no change).
+  Rerun with negatives = candidates with teacher P(I) > 0.7: 202,477 negatives over 27,910
+  queries (`scripts/v2_item7_retry.sh`, started 00:21).
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):

@@ -9,8 +9,7 @@ but in ESCI many top results are relevant products nobody judged (false negative
 the model to push good products down. Following the "denoise with a cross-encoder" approach
 (see docs/REVIEW.md item 7, NV-Retriever), each query's top TOP_K candidates (fine-tuned
 retriever for reduced train queries, BM25 for the extra queries) minus its judged E/S/C
-products are scored by the teacher; only those with expected gain < MAX_GAIN may be used as
-negatives. Judged I products stay eligible as before.
+products are scored by the teacher; only those with P(I) > MIN_P_IRRELEVANT may be used as negatives. Judged I products stay eligible as before.
 """
 
 from __future__ import annotations
@@ -24,7 +23,9 @@ from shopsearch.data import load_split
 from shopsearch.retrieval.common import load_run, runs_dir
 
 TOP_K = 30
-MAX_GAIN = 0.02  # teacher expected gain below this = confidently irrelevant
+MIN_P_IRRELEVANT = 0.7  # teacher P(I) above this = confidently irrelevant (D48)
+# (A first cut "expected gain < 0.02" kept 192 of 1.93M candidates: nearly every candidate has
+# some Substitute probability, so the gain is rarely that low.)
 DENSE_RUN = "dense_ft_x_s0"
 
 
@@ -51,13 +52,20 @@ def candidates(locale: str = "us") -> pl.DataFrame:
 
 
 def negatives(teacher: str = "teacher_x", locale: str = "us") -> pl.DataFrame:
-    """query_id, neg_id: mined candidates the teacher finds irrelevant (gain < MAX_GAIN)."""
+    """query_id, neg_id: mined candidates the teacher finds irrelevant (P(I) > MIN_P_IRRELEVANT)."""
     from shopsearch.ranking.crossenc import CLASSES, logits_to_scores
 
     t = pl.read_parquet(runs_dir(locale) / f"{teacher}_mine.parquet")
     g = logits_to_scores(t.select([f"logit_{c}" for c in CLASSES]).to_numpy())
-    t = t.with_columns(pl.Series("gain", g))
-    kept = t.filter(pl.col("gain") < MAX_GAIN)
+    import torch
+
+    p_i = (
+        torch.from_numpy(t.select([f"logit_{c}" for c in CLASSES]).to_numpy())
+        .softmax(-1)
+        .numpy()[:, CLASSES.index("I")]
+    )
+    t = t.with_columns(pl.Series("gain", g), pl.Series("p_i", p_i))
+    kept = t.filter(pl.col("p_i") > MIN_P_IRRELEVANT)
     print(
         f"mined negatives: kept {kept.height:,} of {t.height:,} ({kept.height / t.height:.0%}); removed as likely relevant: {(t['gain'] >= 0.1).sum():,}"
     )
