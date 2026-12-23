@@ -20,6 +20,26 @@ Guide* (claude.ai doc, 2026-12-07). Numbers here are validation numbers unless m
 | 6 | Grounded shopping assistant + evaluation on human labels | done (200 test requests, 50 hand-checked) |
 | 7 | Final evaluation on test, breakdowns, failure cases, README | done |
 
+## Version 2 plan (from the design review, 2026-12-23)
+
+Version 1 (above) is final and was scored once on test. Version 2 works through these changes one
+at a time, in this order; evidence and sources for each are in [REVIEW.md](REVIEW.md). Rules: val,
+test, the 482,105-product evaluation corpus and the metrics stay as in version 1; a change is kept
+only if it wins on val (paired bootstrap CI); test is scored once more at the end of version 2.
+The same table, with a status dropdown, is in the build guide.
+
+| # | Change | Steps | Accepted when | Status |
+|---|---|---|---|---|
+| 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | in progress |
+| 2 | More retrieval channels (char n-gram, title, brand), spelling correction, LambdaMART over 300-500 candidates | 2, 3 | Recall@100 and funnel nDCG@10 up on val | |
+| 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
+| 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
+| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students for the stack | 3 | student and stack up on val; stack seed spread narrower | |
+| 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | |
+| 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | |
+| 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
+| 9 | ONNX INT8 student on CPU, GPU batching, 3 seeds for bi-encoder and teacher, per-user click propensity | 3, 4, 5 | CPU cascade latency and seed intervals reported | |
+
 ## Machine
 
 GPU PC: Intel i9-14900K (24 cores / 32 threads), 128 GB RAM, NVIDIA RTX 4090 24 GB, Windows 11,
