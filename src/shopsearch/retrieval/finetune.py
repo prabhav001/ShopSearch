@@ -46,7 +46,7 @@ from shopsearch.data import load_split
 from shopsearch.retrieval.common import load_corpus, load_run, models_dir
 from shopsearch.retrieval.dense import DEFAULT_PROMPT, DOC_MAX_TOKENS
 
-VARIANTS = ("none", "judged_i", "bm25_i", "bm25_unjudged")
+VARIANTS = ("none", "judged_i", "bm25_i", "bm25_unjudged", "teacher_mined")
 FOLD_SEED = 7  # 2-fold split of train queries for cross-fitted ranking features (Step 3a)
 
 
@@ -79,8 +79,10 @@ def build_pairs(
         queries = queries.filter(pl.col("query_id").is_in(keep))
         qrels = qrels.filter(pl.col("query_id").is_in(keep))
     if extra:
-        if variant not in ("none", "judged_i"):
-            raise ValueError("extra data is supported for the none and judged_i variants")
+        if variant not in ("none", "judged_i", "teacher_mined"):
+            raise ValueError(
+                "extra data is supported for the none, judged_i and teacher_mined variants"
+            )
         from shopsearch.data_large import load_extra, training_products
 
         xq, xr = load_extra(locale)
@@ -136,6 +138,14 @@ def build_pairs(
             .sort("query_id", "r")
             .select("query_id", pl.col("product_id").alias("neg_id"))
         )
+    elif variant == "teacher_mined":
+        # v2 item 7: judged I products plus retriever-mined candidates the teacher finds irrelevant
+        from shopsearch.retrieval.mine import negatives
+
+        judged_i = qrels.filter(pl.col("esci_label") == "I").select(
+            "query_id", pl.col("product_id").alias("neg_id")
+        )
+        neg = pl.concat([judged_i, negatives()]).unique()
     else:
         raise ValueError(f"unknown variant {variant!r}")
 

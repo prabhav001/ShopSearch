@@ -33,10 +33,10 @@ The same table, with a status dropdown, is in the build guide.
 | 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | CPU part done 2026-12-23; GPU part waits for the WSL job to pause |
 | 2 | Miss audit first (done, D31), then deeper re-ranking (300-500 candidates) with a learned filter, then a typo (char n-gram) channel; brand channel dropped by the audit | 2, 3 | Recall@100 and funnel nDCG@10 up on val | audit done |
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
-| 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
+| 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | DeBERTa-v3-large training (D38), ~7 h |
 | 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | stacker design accepted on v1 (+0.010 to +0.013, D36); 5-fold students next |
 | 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | accepted on v1 features (+0.0072 funnel, D33); negation slice barely moved |
-| 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | |
+| 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | candidates built (D40), queued |
 | 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
 | 9 | ONNX INT8 student on CPU, GPU batching, 3 seeds for bi-encoder and teacher, per-user click propensity | 3, 4, 5 | CPU cascade latency and seed intervals reported | |
 
@@ -377,6 +377,25 @@ Each entry: what was decided, why, and what would change the decision.
   five out-of-fold students, stage 1 runs once on the extra queries only (no reduced train query,
   so no fold sees its own queries) and each fold runs stage 2 from it: ~1.5 h of GPU instead of
   ~4 h for five full two-stage runs.
+
+- **D38 (v2 item 4) DeBERTa-v3-large teacher: field markers + label smoothing 0.1, two-stage
+  extra-data recipe, lr 1e-5, batch 32, 128 tokens; no FGM.** Measured on the 4090 (shared with
+  a bi-encoder job): forward+backward 0.32 s for 32 x 128 tokens, about 0.45 s per training step
+  with the optimizer, so ~7 h for the two stages; FGM adds a second forward+backward (~0.8 s
+  per step, ~11 h). The KDD winner's measured +0.0032 bundles the large model with AWP/FGM, so
+  FGM alone is not worth +4 h now; the field-marker input and label smoothing cost nothing.
+  FGM and AWP are implemented (`train_model(fgm_eps=...)`) for a later run. The winner's cheap
+  "ensemble" gain is planned as the average of this teacher and teacher_x.
+- **D39 GPU jobs may now run two at a time.** D14's one-job rule existed because the WSL job
+  held up to 22 GB. With it paused, the bi-encoder jobs use ~2.5 GB and leave the GPU ~60% idle
+  (they are limited by CPU-side tokenisation), so the DeBERTa teacher runs alongside them
+  (`scripts/v2_item4_teacher.sh`), with memory caps per job. If the WSL job comes back, return
+  to one job at a time.
+- **D40 (v2 item 7) Mined hard negatives filtered by the teacher.** Candidates: each train
+  query's top 30 from the v2 retriever (BM25 for the extra queries), minus its judged E/S/C:
+  1,931,855 pairs over 72,090 queries (`retrieval.mine`). teacher_x scores them; only those
+  with expected gain < 0.02 may be negatives (judged I stay eligible). Queued after item 5
+  (`scripts/v2_item7_chain.sh`).
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 

@@ -71,6 +71,24 @@ def expected_gain(logits: torch.Tensor) -> torch.Tensor:
     return logits.float().softmax(-1) @ GAINS.to(logits.device)
 
 
+FIELDS = ("title", "brand", "color", "bullets", "description")
+
+
+def fielded_text(products: pl.DataFrame) -> pl.DataFrame:
+    """product_id + a ``text`` with field markers (KDD Cup 2022 winner's input format):
+    "title: .. brand: .. color: .. bullets: .. description: ..", empty fields left out."""
+    parts = [
+        pl.when(pl.col(f).is_not_null()).then(
+            pl.lit(f"{f}: ") + pl.col(f).str.replace_all("\n", " ; ", literal=True)
+        )
+        for f in FIELDS
+    ]
+    return products.select(
+        "product_id",
+        pl.concat_str(parts, separator=" ", ignore_nulls=True).str.slice(0, 2000).alias("text"),
+    )
+
+
 class PairData:
     """Query and product texts looked up by id, tokenised per batch."""
 
@@ -115,6 +133,7 @@ def train_model(
     log_every: int = 200,
     device: str = DEFAULT_DEVICE,
     grad_checkpointing: bool = True,
+    fgm_eps: float = 0.0,
 ) -> dict:
     """Generic loop. rows: query_id, product_id and whatever loss_fn needs (it gets the batch
     frame and the head outputs). Returns timing info."""
@@ -160,6 +179,19 @@ def train_model(
                 out = model(**enc)
             loss = loss_fn(out, b)
             loss.backward()
+            if (
+                fgm_eps > 0
+            ):  # FGM: a second pass with the word embeddings pushed along their gradient
+                emb = model.encoder.get_input_embeddings().weight
+                g = emb.grad
+                norm = g.norm() if g is not None else None
+                if norm is not None and torch.isfinite(norm) and norm > 0:
+                    r = fgm_eps * g / norm
+                    emb.data.add_(r)
+                    with torch.autocast(device, dtype=torch.bfloat16):
+                        out_adv = model(**enc)
+                    loss_fn(out_adv, b).backward()
+                    emb.data.sub_(r)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
@@ -236,6 +268,17 @@ def load_tokenizer(base: str):
 
 def labels_tensor(b: pl.DataFrame, device: str) -> torch.Tensor:
     return torch.tensor([CLASS_ID[c] for c in b["esci_label"].to_list()], device=device)
+
+
+def make_ce_loss(smoothing: float = 0.0, device: str = DEFAULT_DEVICE):
+    """Cross-entropy on the cls head, with label smoothing (KDD Cup 2022 winner: noisy labels)."""
+
+    def loss(out: dict[str, torch.Tensor], b: pl.DataFrame) -> torch.Tensor:
+        return F.cross_entropy(
+            out["cls"].float(), labels_tensor(b, device), label_smoothing=smoothing
+        )
+
+    return loss
 
 
 def ce_loss(
