@@ -96,6 +96,46 @@ code; an entailment check of each sentence against its card; tune prompts on *va
 * A/B simulator: add per-user click propensity (between-user variance) to make the
   interleaving comparison realistic.
 
+## Lessons from the Amazon ML Challenge 2026 winners (team HyperNetworks, rank 1 of 32,000+)
+
+From their architecture slide ("short list, score, decide") and announcement post
+(https://www.linkedin.com/posts/akshit-salhotra_we-won-rank-1-in-the-amazon-ml-challenge-ugcPost-7516218451280011264-AB1L);
+their full write-up was not yet published. Their task was entity resolution, but the shape is
+ours: a cheap shortlist, a cheap scorer on everything, a transformer only where needed.
+
+| Winner's practice | What it means for ShopSearch | Item it changes |
+|---|---|---|
+| "Data first": misses measured before modelling (source habits, added words, scripts, test drift) | Audit every val query whose E products miss the top 100 and label the cause (misspelling, unit/number format, brand alias, missing field, vocabulary gap) *before* adding channels | 2 (new first step) |
+| Reverse index on rare keys + "8 helper channels, one per measured miss", then a learned filter; 8.5 candidates per record keep 99% of true pairs | One retrieval channel per measured miss category (rare-token / model-number exact lookup, char n-gram for typos, brand-alias), union them, then a cheap learned filter (LightGBM) cuts the union to the shortlist; set an explicit recall target for the shortlist | 2 |
+| Stage-1 LightGBM on every pair; cross-encoder only on the uncertain band (0.002 < p < 0.998, ~1 pair in 6) | Our cascade already runs the student only on LambdaMART's top 20; next, choose the band by LambdaMART's uncertainty (small score gaps) instead of a fixed K | 5 |
+| Stacker LightGBM on "tree + text + rank" over the uncertain pairs | A stacker on the cascade's top 20 using LambdaMART score, student score and ranks, trained on out-of-fold student scores; it combines the cascade's cost with the stack's accuracy | 5 |
+| Link rule per country (segment) | Let the stacker see query-type features (negation, brand, number, length) so it can trust the cross-encoder more where it is better (negation: 0.327 vs 0.301) | 5, 6 |
+| "Added things one at a time and kept them only if they improved", generalised to an unseen country | Same acceptance rule as version 2; also check val-vs-test drift by query source | all |
+
+## Execution plan (what runs where; GPU hours on a free RTX 4090)
+
+| # | CPU work (no GPU) | GPU work | GPU time |
+|---|---|---|---|
+| 1 | Done: extra train set (53,999 queries), BM25 lists for it, training code (retriever `--extra`, teacher `--extra-stage1`, `extra` scoring split), CPU smoke tests | Retriever with extra positives + corpus encoding; two-stage teacher; teacher scores on extra/train/val; 3 students; 2 cross-fit fold retrievers; then LambdaMART (CPU) | ~5 h |
+| 2 | Miss audit on val; rare-token, char n-gram and brand-alias channels; learned candidate filter; LambdaMART over 300-500 | Query encoding for new runs only | <0.5 h |
+| 3 | Judge prompt, agreement study against human labels, bias-corrected estimate | Only if a local open judge is chosen (Claude needs no GPU) | 0-3 h |
+| 4 | Input format with field markers; OOF fold split | DeBERTa-v3-large (3 folds, AWP, label smoothing) or Qwen3-Reranker fine-tune; ensemble scoring | 6-10 h |
+| 5 | Stacker on top 20; uncertainty band; listwise loss code | 5 fold students on all candidates | ~3 h |
+| 6 | Candidate-list statistics, rival and negation features; retrain LambdaMART | none | 0 |
+| 7 | Teacher-filtered negative mining (uses item 4's teacher) | Retriever retrain; optional Qwen3-Embedding-0.6B fine-tune | 2-3 h |
+| 8 | Structured extractive answers, entailment check, val request set | Local model only if no Claude access | 0-2 h |
+| 9 | ONNX INT8 export and CPU timing; simulator user propensity | 2 extra seeds of retriever and teacher | 1-2 h |
+
+## Where a person is needed
+
+| When | What | Why it cannot be automated here |
+|---|---|---|
+| Before each GPU phase (items 1, 4, 5, 7, 9) | Pause the WSL GPU job; resume it after | It is another workload on the PC; only its owner may stop it |
+| Before items 3 and 8 | Choose the LLM: Claude (run `ant auth login` on the PC or set `ANTHROPIC_API_KEY`, and approve the spend, estimated before any run) or a local open model (free, weaker, needs the GPU) | Credentials and money are the owner's decision |
+| After item 3 and item 8 | Spot-check about 30 LLM-judge labels and 30 assistant answers | So far all spot checks were done by Claude; a human check is the stronger evidence |
+| If disk runs low | Approve deleting regenerable runs and indexes (26 GB free; version 2 adds about 10-15 GB) | Deleting files is the owner's call |
+| Optional | Record the demo video | Needs a screen recorder |
+
 ## Order of work (value per GPU hour)
 
 1. Large-version training data for all models (CPU data prep, then retrain).

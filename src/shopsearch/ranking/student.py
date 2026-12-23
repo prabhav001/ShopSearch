@@ -31,6 +31,7 @@ from shopsearch.data import load_split
 from shopsearch.ranking.crossenc import (
     CLASS_ID,
     CLASSES,
+    DEFAULT_DEVICE,
     PairData,
     PairModel,
     load_tokenizer,
@@ -66,7 +67,7 @@ def student_dir(seed: int):
     return models_dir() / f"student_s{seed}"
 
 
-def make_loss(device: str = "cuda"):
+def make_loss(device: str = DEFAULT_DEVICE):
     def loss_fn(out: dict[str, torch.Tensor], b: pl.DataFrame) -> torch.Tensor:
         labels = b["esci_label"].to_list()
         mask = torch.tensor([lab is not None for lab in labels], device=device)

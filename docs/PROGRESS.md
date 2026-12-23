@@ -30,11 +30,11 @@ The same table, with a status dropdown, is in the build guide.
 
 | # | Change | Steps | Accepted when | Status |
 |---|---|---|---|---|
-| 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | in progress |
-| 2 | More retrieval channels (char n-gram, title, brand), spelling correction, LambdaMART over 300-500 candidates | 2, 3 | Recall@100 and funnel nDCG@10 up on val | |
+| 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | CPU part done 2026-12-23; GPU part waits for the WSL job to pause |
+| 2 | Miss audit first (AMLC 2026 winners' "data first"), then one retrieval channel per measured miss (rare-token, char n-gram, brand alias), a learned candidate filter, LambdaMART over 300-500 | 2, 3 | Recall@100 and funnel nDCG@10 up on val | |
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
-| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students for the stack | 3 | student and stack up on val; stack seed spread narrower | |
+| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | |
 | 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | |
 | 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | |
 | 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
@@ -416,6 +416,13 @@ served cascade (student on GPU) p95 63 ms up to 10 rps, saturates ~16 rps; 0 err
 for 80% power on clicks@3 (+2.0%), team-draft interleaving 45,228 (2.6x fewer).
 
 ## Work log
+
+- 2026-12-23: v2 item 1, CPU part: `shopsearch.data_large` (53,999 extra train queries, 973,400
+  judgements, 603,741 extra products, no overlap with val/test), BM25 top-200 lists for the extra
+  queries, retriever `--extra` (952K training examples vs 164K), two-stage teacher
+  (`--extra-stage1`) and `extra` scoring split, `SHOPSEARCH_TRAIN_DEVICE` for CPU smoke tests;
+  smoke tests pass. Execution plan, AMLC 2026 winners' lessons and the human-input list added
+  to docs/REVIEW.md.
 
 - 2026-12-22: Rebuilt `data/processed/us` on the GPU PC; `results/step1_*.md` came out
   byte-identical (Step 1 is reproducible across machines). 21 tests pass.

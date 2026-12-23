@@ -66,15 +66,34 @@ MINI_BATCH = 32  # 3.2 GB peak; 64 needed 5.8 GB, too close to what the shared G
 
 
 def build_pairs(
-    variant: str, seed: int, locale: str = "us", fold: str | None = None
+    variant: str, seed: int, locale: str = "us", fold: str | None = None, extra: bool = False
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Returns (triples, pairs) with query text and product text columns."""
+    """Returns (triples, pairs) with query text and product text columns.
+
+    extra=True (v2 item 1): add the full ESCI version's extra train queries (data_large). Their
+    E pairs are extra positives; their few I labels are judged negatives like the reduced
+    version's. Only for the variants that need no retrieval run (none, judged_i)."""
     queries, qrels = load_split("train", locale)
     if fold:
         keep = list(fold_ids(fold, locale))
         queries = queries.filter(pl.col("query_id").is_in(keep))
         qrels = qrels.filter(pl.col("query_id").is_in(keep))
-    corpus = load_corpus(locale)
+    if extra:
+        if variant not in ("none", "judged_i"):
+            raise ValueError("extra data is supported for the none and judged_i variants")
+        from shopsearch.data_large import load_extra, training_products
+
+        xq, xr = load_extra(locale)
+        queries = pl.concat([queries.select("query_id", "query"), xq.select("query_id", "query")])
+        qrels = pl.concat(
+            [
+                qrels.select("query_id", "product_id", "esci_label"),
+                xr.select("query_id", "product_id", "esci_label"),
+            ]
+        )
+        corpus = training_products(locale)
+    else:
+        corpus = load_corpus(locale)
     rng = np.random.default_rng(seed)
     pos = qrels.filter(pl.col("esci_label") == "E").select("query_id", "product_id")
 
@@ -150,8 +169,9 @@ def train(
     epochs: float = 1.0,
     locale: str = "us",
     fold: str | None = None,
+    extra: bool = False,
 ) -> str:
-    triples, pairs = build_pairs(variant, seed, locale, fold)
+    triples, pairs = build_pairs(variant, seed, locale, fold, extra)
     datasets = {}
     if triples.height:
         datasets["triples"] = Dataset.from_polars(
@@ -166,7 +186,10 @@ def train(
     limit_gpu_memory()
     model = SentenceTransformer(base, device="cuda")
     model.max_seq_length = TRAIN_MAX_TOKENS
-    out = models_dir() / f"biencoder_{variant}_s{seed}{'_fold' + fold if fold else ''}"
+    out = (
+        models_dir()
+        / f"biencoder_{variant}_s{seed}{'_fold' + fold if fold else ''}{'_x' if extra else ''}"
+    )
     args = SentenceTransformerTrainingArguments(
         output_dir=str(out / "trainer"),
         num_train_epochs=epochs,
@@ -205,6 +228,7 @@ def train(
                 "n_pairs": pairs.height,
                 "train_seconds": round(secs),
                 "fold": fold,
+                "extra_data": extra,
             },
             indent=2,
         )
@@ -224,6 +248,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--fold", choices=["A", "B"], default=None, help="train on one half of train queries"
     )
+    p.add_argument(
+        "--extra", action="store_true", help="add the full ESCI version's extra train queries (v2)"
+    )
     args = p.parse_args(argv)
     train(
         args.variant,
@@ -233,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         epochs=args.epochs,
         locale=args.locale,
         fold=args.fold,
+        extra=args.extra,
     )
     return 0
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from pathlib import Path
 
@@ -29,6 +30,8 @@ from torch import nn
 from transformers import AutoModel, AutoTokenizer, get_linear_schedule_with_warmup
 
 CLASSES = ("E", "S", "C", "I")
+# Training / scoring device; SHOPSEARCH_TRAIN_DEVICE=cpu runs smoke tests without a GPU.
+DEFAULT_DEVICE = os.environ.get("SHOPSEARCH_TRAIN_DEVICE", "cuda")
 GAINS = torch.tensor([1.0, 0.1, 0.01, 0.0])
 CLASS_ID = {c: i for i, c in enumerate(CLASSES)}
 
@@ -57,7 +60,7 @@ class PairModel(nn.Module):
         )
 
     @classmethod
-    def load(cls, path: Path, device: str = "cuda") -> tuple[PairModel, dict]:
+    def load(cls, path: Path, device: str = DEFAULT_DEVICE) -> tuple[PairModel, dict]:
         meta = json.loads((path / "meta.json").read_text())
         m = cls(meta["base"], tuple(meta["heads"]))
         m.load_state_dict(torch.load(path / "model.pt", map_location="cpu"))
@@ -110,7 +113,7 @@ def train_model(
     seed: int,
     loss_fn,
     log_every: int = 200,
-    device: str = "cuda",
+    device: str = DEFAULT_DEVICE,
     grad_checkpointing: bool = True,
 ) -> dict:
     """Generic loop. rows: query_id, product_id and whatever loss_fn needs (it gets the batch
@@ -190,7 +193,7 @@ def score_pairs(
     *,
     max_len: int,
     batch_size: int = 256,
-    device: str = "cuda",
+    device: str = DEFAULT_DEVICE,
 ) -> dict[str, np.ndarray]:
     """Logits of every head for every pair (sorted by text length for speed, then restored)."""
     from shopsearch.gpu import limit_gpu_memory
@@ -235,5 +238,7 @@ def labels_tensor(b: pl.DataFrame, device: str) -> torch.Tensor:
     return torch.tensor([CLASS_ID[c] for c in b["esci_label"].to_list()], device=device)
 
 
-def ce_loss(out: dict[str, torch.Tensor], b: pl.DataFrame, device: str = "cuda") -> torch.Tensor:
+def ce_loss(
+    out: dict[str, torch.Tensor], b: pl.DataFrame, device: str = DEFAULT_DEVICE
+) -> torch.Tensor:
     return F.cross_entropy(out["cls"].float(), labels_tensor(b, device))

@@ -15,6 +15,7 @@ import time
 
 import bm25s
 import numpy as np
+import polars as pl
 import Stemmer
 
 from shopsearch.data import load_split
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--k", type=int, default=1000)
     p.add_argument("--allow-test", action="store_true", help="only for the final evaluation")
     p.add_argument("--reuse-index", action="store_true")
+    p.add_argument("--extra", action="store_true", help="run the extra train queries (v2 item 1)")
     args = p.parse_args(argv)
 
     corpus = load_corpus(args.locale)
@@ -85,6 +87,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"indexed {corpus.height:,} products in {time.perf_counter() - t0:.0f} s")
         retriever.save(locale=args.locale)
 
+    if args.extra:  # v2 item 1: candidates for the full version's extra train queries
+        from shopsearch.data_large import extra_dir
+
+        queries = pl.read_parquet(
+            extra_dir(args.locale) / "queries.parquet", columns=["query_id", "query"]
+        )
+        t0 = time.perf_counter()
+        idx, scores = retriever.search(queries["query"].to_list(), k=args.k, n_threads=-1)
+        run = topk_to_run(queries["query_id"].to_numpy(), idx, scores, retriever.product_ids)
+        path = save_run(run, "bm25", "extra", args.locale)
+        print(f"extra: {queries.height:,} queries in {time.perf_counter() - t0:.1f} s -> {path}")
+        return 0
     for split in args.splits:
         queries, _ = load_split(split, args.locale, allow_test=args.allow_test)
         t0 = time.perf_counter()
