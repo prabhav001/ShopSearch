@@ -34,7 +34,7 @@ The same table, with a status dropdown, is in the build guide.
 | 2 | Miss audit first (done, D31), then deeper re-ranking (300-500 candidates) with a learned filter, then a typo (char n-gram) channel; brand channel dropped by the audit | 2, 3 | Recall@100 and funnel nDCG@10 up on val | audit done |
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
-| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | |
+| 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | stacker design accepted on v1 (+0.010 to +0.013, D36); 5-fold students next |
 | 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | accepted on v1 features (+0.0072 funnel, D33); negation slice barely moved |
 | 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | |
 | 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
@@ -357,6 +357,18 @@ Each entry: what was decided, why, and what would change the decision.
   PyTorch); 20 candidates 373 / 251 / 175 ms (INT8 Spearman 0.968). ONNX fp32 is a free 1.5-3x;
   INT8 needs a cascade-nDCG check before use. Absolute times to be re-measured on a quiet
   machine (`python -m shopsearch.serve.onnx_student bench`).
+
+- **D36 (v2 item 5) Stacker on the cascade's top 20 accepted in design; to be retrained on
+  5-fold students.** Following the AMLC 2026 winners' "tree + text + rank" stacker:
+  LambdaMART (context features, train scores out-of-fold over 5 folds) orders the 100
+  candidates, the student scores its top 20, and a LightGBM re-orders them from LambdaMART's and
+  the student's scores, ranks, gaps and query type (`ranking.stacker`). Val, v1 students on the
+  held-out stack slice: funnel nDCG@10 0.4233 / 0.4253 / 0.4255 for student seeds 0 / 1 / 2,
+  +0.0100 / +0.0131 / +0.0133 over LambdaMART-with-context (p <= 0.001 each). With the stronger
+  LambdaMART the plain cascade (student order on the top 20) is no longer significant
+  (+0.0016 / +0.0029 / +0.0040): the stacker is what keeps the student's value. Early stopping
+  on ~380 queries chose 139 / 46 / 3 trees: trained on only ~2,500 queries, it is still fragile,
+  which the 5-fold out-of-fold students (every train query) are meant to fix.
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
