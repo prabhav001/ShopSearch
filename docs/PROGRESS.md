@@ -304,6 +304,16 @@ Each entry: what was decided, why, and what would change the decision.
   Done ablation: judged I negative vs in-batch only, +0.0048 R@100 [0.0012, 0.0084] p = 0.01,
   +0.0101 nDCG@10 [0.0069, 0.0132] p = 0.0001 (val).
 
+- **D30 (v2 item 1) Use the full version's extra train queries, but not as a plain mix.**
+  Measured: the full ESCI version adds 53,999 US train queries (973,400 judgements, 603,741
+  products outside the evaluation corpus) and shares no query id or query string with our val or
+  test. Its labels are 81.0% E, 13.0% S, 1.0% C, 5.0% I, against 43% E and 17% I in the reduced
+  version (which keeps the harder queries). Plan: the bi-encoder takes the extra E pairs as
+  positives (they are what it lacks); the teacher and student see the extra queries in a first
+  stage and finish on the reduced train set (or the extra pairs get a lower weight), so their
+  class probabilities stay calibrated to the hard queries the expected-gain score ranks; each
+  choice is measured on val. The evaluation corpus stays at 482,105 products.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
