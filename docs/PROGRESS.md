@@ -351,6 +351,13 @@ Each entry: what was decided, why, and what would change the decision.
   version's own candidates. Stage 1 (1.35M judged pairs) took 1 h 05 min, stage 2 20 min on the
   free 4090.
 
+- **D35 (v2 item 9, preliminary) ONNX Runtime for the CPU student.** Same 200 val queries,
+  8 threads, CPU busy with the GPU job's data loading: 10 candidates p50 PyTorch fp32 395 ms,
+  ONNX fp32 132 ms (identical scores), ONNX INT8 104 ms (per-query Spearman 0.955 with
+  PyTorch); 20 candidates 373 / 251 / 175 ms (INT8 Spearman 0.968). ONNX fp32 is a free 1.5-3x;
+  INT8 needs a cascade-nDCG check before use. Absolute times to be re-measured on a quiet
+  machine (`python -m shopsearch.serve.onnx_student bench`).
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
