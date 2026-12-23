@@ -444,6 +444,16 @@ Each entry: what was decided, why, and what would change the decision.
   [0.0087, 0.0202], p = 0.0001. The plain cascade adds only +0.0028 (p = 0.42). Against the v1
   served system on val (0.4119) the v2 pipeline is +0.023. Fold students took ~13 min each.
 
+- **D47 (v2 item 3) Judge model: qwen2.5:32b-instruct on the LAN's third Ollama server
+  (172.16.63.231), not the coder model.** The user allowed using the other LAN servers.
+  172.16.63.139 lists the same models as the 5090 PC (.68); .231 serves qwen2.5:32b-instruct
+  (general instruction model) and bge-m3, fully in VRAM at 72 tokens/s with a 4K context.
+  Same prompt (judge_v2): on 200 train pairs 54.5% / kappa 0.393 (coder: 46.5% / 0.287); once on
+  1,000 stratified val pairs 50.8% / kappa 0.344, judge-E precision 48.0%, recall 64.0% (coder:
+  44.0% / 0.253). "Fair" agreement: used only for an *estimate* of nDCG with unjudged products
+  filled in, always reported next to the lower bound, never in place of it. The assistant
+  (item 8) will compare both models on val requests.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):

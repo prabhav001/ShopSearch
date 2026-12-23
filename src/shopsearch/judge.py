@@ -87,7 +87,8 @@ def validate(n: int, seed: int = 0, split: str = "val", version: str = PROMPT_VE
     labels = judge_pairs(llm, sample, qtext, products, version)
     secs = time.perf_counter() - t0
     out = sample.with_columns(pl.Series("llm_label", labels, dtype=pl.String))
-    out.write_parquet(runs_dir() / f"judge_validation_{split}_{version}.parquet")
+    slug = getattr(llm, "model", getattr(llm, "name", "llm")).replace(":", "-").replace("/", "-")
+    out.write_parquet(runs_dir() / f"judge_validation_{split}_{version}_{slug}.parquet")
     ok = out.filter(pl.col("llm_label").is_not_null())
     human, llm_l = ok["esci_label"].to_list(), ok["llm_label"].to_list()
     acc = float(np.mean(np.array(human) == np.array(llm_l)))
@@ -125,7 +126,7 @@ def validate(n: int, seed: int = 0, split: str = "val", version: str = PROMPT_VE
         to_markdown(conf),
         "",
     ]
-    (results_dir() / f"v2_item3_judge_{split}_{version}_us.md").write_text(
+    (results_dir() / f"v2_item3_judge_{split}_{version}_{slug}_us.md").write_text(
         "\n".join(md), encoding="utf-8"
     )
     print("\n".join(md))
