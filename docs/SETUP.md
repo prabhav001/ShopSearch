@@ -78,6 +78,13 @@ alongside. All commands from the repo root with the venv active and `$env:PYTHON
 Service settings are environment variables (`shopsearch.serve.pipeline.Config`):
 `SHOPSEARCH_RANKER` (lgbm | student | stack | retrieval), `SHOPSEARCH_DEVICE` (cpu | cuda),
 `SHOPSEARCH_DENSE`, `SHOPSEARCH_STUDENT_LEN`, `SHOPSEARCH_STUDENT_INT8`, `SHOPSEARCH_THREADS`.
-The assistant's LLM: `SHOPSEARCH_LLM` (local | claude | mock) and `SHOPSEARCH_LOCAL_LLM`
-(a Hugging Face model id). For `claude`, sign in with `ant auth login` (or set
-`ANTHROPIC_API_KEY`) and install the `anthropic` package.
+The assistant's LLM is chosen by environment variables, which can also live in a git-ignored
+`.env` file in the repo root (server addresses and API keys never go into the repository):
+
+| `SHOPSEARCH_LLM` | Other settings | Use |
+|---|---|---|
+| `ollama` (default) | `SHOPSEARCH_OLLAMA_URL` (e.g. `http://<gpu-pc>:11434`), `SHOPSEARCH_OLLAMA_MODEL`, `SHOPSEARCH_OLLAMA_CTX` (4096) | any model on an Ollama server |
+| `openai` | `SHOPSEARCH_LLM_BASE_URL`, `SHOPSEARCH_LLM_API_KEY`, `SHOPSEARCH_LLM_MODEL` | any OpenAI-style API (OpenAI, OpenRouter, Groq, Together, vLLM, LM Studio) |
+| `claude` | `ant auth login` or `ANTHROPIC_API_KEY`; `uv pip install anthropic` | Claude through the Anthropic SDK |
+| `local` | `SHOPSEARCH_LOCAL_LLM` (Hugging Face id) | a model run in-process with transformers |
+| `mock` | - | tests |

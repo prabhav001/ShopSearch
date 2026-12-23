@@ -412,6 +412,17 @@ Each entry: what was decided, why, and what would change the decision.
   (+0.0006, p = 0.59). The gain is the retriever's (more E products among the candidates).
   LambdaMART alone now scores above the v1 teacher on all 100 candidates (0.412).
 
+- **D43 (v2 items 3, 8) LLM = qwen2.5-coder:32b on the RTX 5090 PC's Ollama server, 4,096-token
+  context; Claude and any OpenAI-style API kept as options.** The user chose a local model for now
+  and asked to keep provision for API keys. Three Ollama servers answered on the LAN; the user
+  named the 5090 one. With the server's default large context the 32B Q4 model needed 37.6 GB and
+  spilled 6.3 GB to CPU: 18 tokens/s. With `num_ctx` 4,096 (our prompts are ~1,650 tokens) it fits
+  in 22 GB of VRAM: 73 tokens/s, ~1-3 s per assistant request, and it uses none of this PC's GPU.
+  It returns schema-valid JSON through Ollama's `format`; its first plan was faithful ("frog candy
+  dish") where the 1.5B model added constraints. Clients: `OllamaLLM`, `OpenAICompatLLM`,
+  `ClaudeLLM` (`assistant.llm`); settings from env / git-ignored `.env`. Caveat: other users of
+  that server who use long contexts and our 4K requests will make it reload the model (~7 s).
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):

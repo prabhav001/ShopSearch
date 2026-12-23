@@ -6,7 +6,19 @@
   fallbacks are enabled (``fallbacks="default"``).
 * ``LocalLLM``: an open instruction-tuned model run with transformers (default
   Qwen/Qwen2.5-3B-Instruct, greedy decoding, so answers are reproducible).
+* ``OllamaLLM``: any model served by Ollama (local or on another machine), structured JSON via
+  Ollama's ``format`` schema. Default for version 2 (``SHOPSEARCH_LLM=ollama``).
+* ``OpenAICompatLLM``: any provider with an OpenAI-style ``/chat/completions`` endpoint and an
+  API key (OpenAI, OpenRouter, Groq, Together, vLLM, LM Studio, Ollama's /v1 ...).
 * ``MockLLM``: deterministic, no model; used by the tests and CI to check the plumbing.
+
+Settings are environment variables, read also from a git-ignored ``.env`` file in the repo root
+(server addresses and API keys never go into the repository):
+
+    SHOPSEARCH_LLM          ollama | openai | claude | local | mock
+    SHOPSEARCH_OLLAMA_URL   e.g. http://<gpu-pc>:11434        SHOPSEARCH_OLLAMA_MODEL, SHOPSEARCH_OLLAMA_CTX
+    SHOPSEARCH_LLM_BASE_URL e.g. https://api.openai.com/v1    SHOPSEARCH_LLM_API_KEY, SHOPSEARCH_LLM_MODEL
+    ANTHROPIC_API_KEY or `ant auth login`                     (claude)
 
 All clients expose ``complete(prompt, max_tokens) -> Completion`` and
 ``complete_json(prompt, schema, max_tokens) -> Completion`` (text is the JSON string).
@@ -134,6 +146,103 @@ class MockLLM:
         return Completion(json.dumps({"queries": [m.group(1).strip() if m else ""]}), 10, 10, 0.0)
 
 
+class OllamaLLM:
+    """Chat with a model on an Ollama server. ``num_ctx`` is kept small (4,096 by default): a
+    32B Q4 model then fits a 32 GB GPU fully, 4x faster than with a large default context that
+    spills to CPU (measured 73 vs 18 tokens/s on an RTX 5090, D43)."""
+
+    name = "ollama"
+
+    def __init__(
+        self, url: str, model: str, num_ctx: int = 4096, timeout: float = 300.0, transport=None
+    ):
+        import httpx
+
+        self.url = url.rstrip("/")
+        self.model = model
+        self.num_ctx = num_ctx
+        self.http = httpx.Client(timeout=timeout, transport=transport)
+        self.name = f"ollama:{model}"
+
+    def _chat(self, prompt: str, max_tokens: int, fmt=None) -> Completion:
+        body = {
+            "model": self.model,
+            "stream": False,
+            "messages": [{"role": "user", "content": prompt}],
+            "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": self.num_ctx},
+        }
+        if fmt is not None:
+            body["format"] = fmt
+        t0 = time.perf_counter()
+        r = self.http.post(f"{self.url}/api/chat", json=body)
+        r.raise_for_status()
+        d = r.json()
+        return Completion(
+            d["message"]["content"].strip(),
+            int(d.get("prompt_eval_count", 0)),
+            int(d.get("eval_count", 0)),
+            time.perf_counter() - t0,
+        )
+
+    def complete(self, prompt: str, max_tokens: int = 300) -> Completion:
+        return self._chat(prompt, max_tokens)
+
+    def complete_json(self, prompt: str, schema: dict, max_tokens: int = 200) -> Completion:
+        return self._chat(prompt, max_tokens, fmt=schema)
+
+
+class OpenAICompatLLM:
+    """Any OpenAI-style /chat/completions endpoint with a bearer API key."""
+
+    name = "openai-compatible"
+
+    def __init__(
+        self, base_url: str, api_key: str, model: str, timeout: float = 300.0, transport=None
+    ):
+        import httpx
+
+        self.base = base_url.rstrip("/")
+        self.model = model
+        self.http = httpx.Client(
+            timeout=timeout, headers={"Authorization": f"Bearer {api_key}"}, transport=transport
+        )
+        self.name = f"api:{model}"
+
+    def _chat(self, prompt: str, max_tokens: int, schema: dict | None = None) -> Completion:
+        body = {
+            "model": self.model,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if schema is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "output", "schema": schema},
+            }
+        t0 = time.perf_counter()
+        r = self.http.post(f"{self.base}/chat/completions", json=body)
+        if r.status_code == 400 and schema is not None:  # provider without json_schema support
+            body["response_format"] = {"type": "json_object"}
+            r = self.http.post(f"{self.base}/chat/completions", json=body)
+        r.raise_for_status()
+        d = r.json()
+        u = d.get("usage") or {}
+        text = (d["choices"][0]["message"].get("content") or "").strip()
+        return Completion(
+            text,
+            int(u.get("prompt_tokens", 0)),
+            int(u.get("completion_tokens", 0)),
+            time.perf_counter() - t0,
+        )
+
+    def complete(self, prompt: str, max_tokens: int = 300) -> Completion:
+        return self._chat(prompt, max_tokens)
+
+    def complete_json(self, prompt: str, schema: dict, max_tokens: int = 200) -> Completion:
+        return self._chat(prompt, max_tokens, schema)
+
+
 def free_gpu_mib() -> int:
     """Free memory as nvidia-smi reports it (torch's view is unreliable on a shared WDDM GPU)."""
     import subprocess
@@ -151,12 +260,39 @@ def free_gpu_mib() -> int:
         return 0
 
 
+def load_env() -> None:
+    """Read the git-ignored .env in the repo root (does not override variables already set)."""
+    try:
+        from dotenv import load_dotenv
+
+        from shopsearch.paths import REPO_ROOT
+
+        load_dotenv(REPO_ROOT / ".env", override=False)
+    except ImportError:
+        pass
+
+
 def make_llm(kind: str | None = None):
-    kind = kind or os.environ.get("SHOPSEARCH_LLM", "local")
+    load_env()
+    kind = kind or os.environ.get("SHOPSEARCH_LLM", "ollama")
     if kind == "claude":
         return ClaudeLLM()
     if kind == "mock":
         return MockLLM()
+    if kind == "ollama":
+        url = os.environ.get("SHOPSEARCH_OLLAMA_URL", "http://localhost:11434")
+        model = os.environ.get("SHOPSEARCH_OLLAMA_MODEL", "qwen2.5-coder:32b")
+        llm = OllamaLLM(url, model, int(os.environ.get("SHOPSEARCH_OLLAMA_CTX", "4096")))
+        print(f"assistant LLM: {llm.name}", flush=True)
+        return llm
+    if kind == "openai":
+        llm = OpenAICompatLLM(
+            os.environ["SHOPSEARCH_LLM_BASE_URL"],
+            os.environ["SHOPSEARCH_LLM_API_KEY"],
+            os.environ["SHOPSEARCH_LLM_MODEL"],
+        )
+        print(f"assistant LLM: {llm.name}", flush=True)
+        return llm
     model = os.environ.get("SHOPSEARCH_LOCAL_LLM")
     if not model:
         # 3B needs ~7 GB with its KV cache; on the shared GPU fall back to 1.5B when it won't fit.

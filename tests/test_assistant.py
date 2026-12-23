@@ -88,3 +88,46 @@ def test_merge_results_round_robin_dedup():
     a = [{"product_id": "x"}, {"product_id": "y"}]
     b = [{"product_id": "y"}, {"product_id": "z"}]
     assert [c["product_id"] for c in merge_results([a, b])] == ["x", "y", "z"]
+
+
+def test_http_llm_clients_request_and_parse():
+    import json
+
+    httpx = pytest.importorskip("httpx")
+
+    from shopsearch.assistant.llm import OllamaLLM, OpenAICompatLLM
+
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append((request.url.path, body, request.headers.get("authorization")))
+        if request.url.path == "/api/chat":
+            return httpx.Response(
+                200,
+                json={
+                    "message": {"content": '{"queries": ["frog candy dish"]}'},
+                    "prompt_eval_count": 12,
+                    "eval_count": 7,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok [1]"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    t = httpx.MockTransport(handler)
+    c = OllamaLLM("http://gpu-pc:11434", "m", transport=t).complete_json("p", {"type": "object"})
+    assert (
+        c.text == '{"queries": ["frog candy dish"]}'
+        and c.input_tokens == 12
+        and c.output_tokens == 7
+    )
+    assert seen[0][1]["format"] == {"type": "object"} and seen[0][1]["options"]["num_ctx"] == 4096
+    c = OpenAICompatLLM("https://api.example/v1", "KEY", "m", transport=t).complete("p")
+    assert (
+        c.text == "ok [1]" and seen[1][0] == "/v1/chat/completions" and seen[1][2] == "Bearer KEY"
+    )
