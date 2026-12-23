@@ -68,7 +68,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     freq = dict(zip(vocab_counts["w"].to_list(), vocab_counts["len"].to_list(), strict=True))
     frequent = {w for w, c in freq.items() if c >= 20}
-    brand_set = {b.lower() for b in brands if b and 2 < len(b) < 30}
+    # A brand counts only if >= 20 products carry it and, for one-word brands, the word is not
+    # mostly an ordinary word (it appears in titles at most 3x as often as it labels a brand).
+    bc = (
+        corpus.select(pl.col("brand").str.to_lowercase().str.strip_chars().alias("b"))
+        .filter(pl.col("b").str.len_chars().is_between(3, 29))
+        .group_by("b")
+        .len()
+        .filter(pl.col("len") >= 20)
+    )
+    brand_set = {
+        b for b, n in zip(bc["b"].to_list(), bc["len"].to_list(), strict=True)
+        if " " in b or freq.get(b, 0) <= 3 * n
+    } - {"generic", "unknown", "none", "n/a"}  # fmt: skip
 
     e = qrels.filter(pl.col("esci_label") == "E").select("query_id", "product_id")
     ranks = run.select("query_id", "product_id", "rank")
@@ -90,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         nums = [n for n in NUM_RE.findall(q) if n not in ptext]
         qbrands = [b for b in brand_set if f" {b} " in f" {q} "]
         pbrand = (brands[r] or "").lower()
-        wrong_brand = bool(qbrands) and pbrand not in qbrands
+        wrong_brand = bool(qbrands) and pbrand not in qbrands and not any(qb in ptext for qb in qbrands)
         n_tok = len(ptext.split())
         if typo:
             cause = "typo"

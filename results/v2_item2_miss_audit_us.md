@@ -4,12 +4,12 @@
 
 | cause | missed E pairs | queries | share within top 1000 | % of misses |
 |---|---|---|---|---|
-| brand | 2,682 | 656 | 0.68 | 45.80 |
-| ranked_out | 1,699 | 459 | 0.76 | 29.00 |
-| no_overlap | 707 | 205 | 0.25 | 12.10 |
+| ranked_out | 3,607 | 955 | 0.78 | 61.60 |
+| no_overlap | 1,345 | 462 | 0.29 | 23.00 |
 | number | 406 | 136 | 0.64 | 6.90 |
 | typo | 330 | 56 | 0.53 | 5.60 |
-| thin_text | 33 | 22 | 0.85 | 0.60 |
+| brand | 118 | 43 | 0.57 | 2.00 |
+| thin_text | 51 | 35 | 0.75 | 0.90 |
 
 Examples (first four per cause):
 
@@ -19,10 +19,10 @@ Examples (first four per cause):
 | ranked_out | # mom life | B078HHTTN2 | 107 |
 | ranked_out | # mom life | B07BLJT8C9 | 393 |
 | ranked_out | # mom life | B07D1B9126 | 173 |
-| brand | #1 best and not expensive bath back brush cream color | B001BSH2E2 | 155 |
-| brand | #1 best and not expensive bath back brush cream color | B00LIBEBTG | None |
-| brand | #1 best and not expensive bath back brush cream color | B0158S5BIY | None |
-| brand | #1 best and not expensive bath back brush cream color | B01JQA04XW | None |
+| no_overlap | #1 best and not expensive bath back brush cream color | B0158S5BIY | None |
+| no_overlap | #1 best and not expensive bath back brush cream color | B0725GYNG6 | None |
+| no_overlap | #1 best and not expensive bath back brush cream color | B07CJV52F2 | None |
+| no_overlap | #2 pencils with erasers sharpened not soft | B00OFNI9VK | 145 |
 | number | $13 fidget toys without paying for delivery | B00000IZKX | 380 |
 | number | $13 fidget toys without paying for delivery | B06ZYY3Z3S | 257 |
 | number | $13 fidget toys without paying for delivery | B071X8S8WQ | 170 |
@@ -31,11 +31,11 @@ Examples (first four per cause):
 | typo | $139 one cup cousy not coffee maker | B00006IUVD | 436 |
 | typo | $139 one cup cousy not coffee maker | B00FFLY64U | 226 |
 | typo | $139 one cup cousy not coffee maker | B018UQ5AMS | 161 |
-| no_overlap | 2 in pvc | B000H5PZTO | None |
-| no_overlap | 600 watt psu | B0058FAYQ2 | 102 |
-| no_overlap | I would like a light weight jacket that is medium length with a hood and a zip fastening | B00IYP7LR8 | 758 |
-| no_overlap | I would like a light weight jacket that is medium length with a hood and a zip fastening | B00P1G1GZ6 | None |
+| brand | .65 trimmer not tangle ryobi braided | B001JQHVEW | 212 |
+| brand | allison sweeney hallmark movies dvd | B07NBDQV9J | None |
+| brand | allison sweeney hallmark movies dvd | B07QH1GV5Y | None |
+| brand | apple watch series 3 zagg privacy screen | B07HM8LHLT | 195 |
+| thin_text | 6 inch whool pad | B00AU1S3SA | 129 |
 | thin_text | a map | B00R07D6OI | 157 |
 | thin_text | a map | B086HSTQD3 | 223 |
-| thin_text | alien hoodie | B07KGDBJM9 | None |
-| thin_text | aquarium | B071ZFMF3Y | 211 |
+| thin_text | a party without cake | B08RGZH9FY | None |

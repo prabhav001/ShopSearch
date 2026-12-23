@@ -31,7 +31,7 @@ The same table, with a status dropdown, is in the build guide.
 | # | Change | Steps | Accepted when | Status |
 |---|---|---|---|---|
 | 1 | Train every model on the full ESCI version (~5x queries; val/test queries excluded) | 2, 3 | each retrained model beats its v1 version on val | CPU part done 2026-12-23; GPU part waits for the WSL job to pause |
-| 2 | Miss audit first (AMLC 2026 winners' "data first"), then one retrieval channel per measured miss (rare-token, char n-gram, brand alias), a learned candidate filter, LambdaMART over 300-500 | 2, 3 | Recall@100 and funnel nDCG@10 up on val | |
+| 2 | Miss audit first (done, D31), then deeper re-ranking (300-500 candidates) with a learned filter, then a typo (char n-gram) channel; brand channel dropped by the audit | 2, 3 | Recall@100 and funnel nDCG@10 up on val | audit done |
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
 | 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | |
@@ -314,6 +314,18 @@ Each entry: what was decided, why, and what would change the decision.
   stage and finish on the reduced train set (or the extra pairs get a lower weight), so their
   class probabilities stay calibrated to the hard queries the expected-gain score ranks; each
   choice is measured on val. The evaluation corpus stays at 482,105 products.
+
+- **D31 (v2 item 2) Order of retrieval work set by the miss audit: deeper re-ranking first,
+  then semantic recall, typo channel last; no brand channel.** Measured on val
+  (`results/v2_item2_miss_audit_us.md`, v1 hybrid, top 100): 5,857 of 32,800 E pairs (17.9%)
+  are missed. Causes: ranked out (product matches but is outranked) 61.6%, 78% of them inside
+  the top 1,000; no word overlap 23.0%; numbers 6.9% (often prices, which product text lacks);
+  typos 5.6% (56 queries); wrong brand 2.0%. So about half of all misses are E products already
+  between ranks 100 and 1,000: re-ranking 300-500 candidates with a cheap learned filter is the
+  biggest lever, as the AMLC 2026 winners' shortlist-then-filter design suggests. The first
+  audit draft blamed 46% on brands because ordinary words that are also brand names ("life",
+  "home") counted as brands; fixed by requiring 20+ products per brand and that the word not be
+  mostly an ordinary title word.
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
