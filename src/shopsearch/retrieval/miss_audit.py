@@ -102,7 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         nums = [n for n in NUM_RE.findall(q) if n not in ptext]
         qbrands = [b for b in brand_set if f" {b} " in f" {q} "]
         pbrand = (brands[r] or "").lower()
-        wrong_brand = bool(qbrands) and pbrand not in qbrands and not any(qb in ptext for qb in qbrands)
+        wrong_brand = (
+            bool(qbrands) and pbrand not in qbrands and not any(qb in ptext for qb in qbrands)
+        )
         n_tok = len(ptext.split())
         if typo:
             cause = "typo"

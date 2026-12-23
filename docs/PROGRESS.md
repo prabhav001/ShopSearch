@@ -327,6 +327,17 @@ Each entry: what was decided, why, and what would change the decision.
   "home") counted as brands; fixed by requiring 20+ products per brand and that the word not be
   mostly an ordinary title word.
 
+- **D32 (v2 item 2) Depth: 300 candidates hold 80.7% of E products vs 69.9% at 100 (val,
+  v2 retriever, lists cut at 500; 500 candidates: 84.5%).** Full features for 300-500
+  candidates cost ~35-55 ms on CPU (budget 20 ms), so a cheap filter must cut the pool to
+  100 first. First filter (LightGBM on retrieval ranks/scores, trained on *judged* pairs):
+  Recall@100 0.6903 vs 0.6993 for plain RRF (-0.0090 [-0.0157, -0.0023], p = 0.01), rejected.
+  Why it lost: judged pairs pit E against Amazon's near-miss I products, not against the
+  random deep candidates the filter must push down; training on unjudged candidates as
+  negatives instead would learn judged-likeness (the D13 trap) and inflate Recall on judged E
+  without better relevance. Next: label a sample of pool candidates with the v2 teacher and
+  train the filter on those labels (distillation), evaluated on val Recall@100 as here.
+
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 
 Step 2a, retrieval baselines (mean [95% bootstrap CI over queries]):
