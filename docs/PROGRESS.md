@@ -99,6 +99,11 @@ README rewritten to the guide's checklist.
 | No GitHub credentials in this session | Commits cannot be pushed | Commit locally as prabhav001; push when credentials are available (see "Blockers") |
 | No LLM API key in the environment | Assistant cannot call a hosted model | Pluggable client; local open model fallback; mocked LLM for CI |
 
+## Review
+
+2026-12-23: design review against KDD Cup 2022 ESCI and Amazon ML Challenge 2026 solutions and
+2024-26 literature, with a prioritised improvement plan: [docs/REVIEW.md](REVIEW.md).
+
 ## Blockers
 
 - **Shared GPU (2026-12-22):** a WSL virtual machine on this PC (`vmmemWSL`, ~46 GB RAM) runs its
