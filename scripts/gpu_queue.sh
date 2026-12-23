@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONUTF8=1 HF_HUB_DISABLE_PROGRESS_BARS=1 PYTHONUNBUFFERED=1
-export SHOPSEARCH_GPU_FRACTION=${SHOPSEARCH_GPU_FRACTION:-0.18}
+export SHOPSEARCH_GPU_FRACTION=${SHOPSEARCH_GPU_FRACTION:-0.18}  # set 0.9 when the GPU is not shared
 STALL_SECONDS=${STALL_SECONDS:-600}
 source .venv/Scripts/activate
 log() { echo "$(date '+%F %T') $*" >> logs/queue.log; }
@@ -50,6 +50,22 @@ for step in "$@"; do
     assistant_build) : > logs/assistant_build.log; run_watched logs/assistant_build.log python -m shopsearch.assistant.evaluate build --n 200 ;;
     assistant_run) : > logs/assistant_run.log; run_watched logs/assistant_run.log python -m shopsearch.assistant.evaluate run ;;
     seeds_judged_i) for s in 1 2; do SEED=$s bash "$0" screen_judged_i; done ;;
+    # ---- version 2, item 1 (full ESCI version as extra training data); outputs in runs/us_v2, models/v2
+    ret_x)
+      : > logs/v2_ret_x.log
+      SHOPSEARCH_STAGE=v2 run_watched logs/v2_ret_x.log python -m shopsearch.retrieval.finetune --variant judged_i --seed 0 --extra \
+        && SHOPSEARCH_STAGE=v2 run_watched logs/v2_ret_x.log python -m shopsearch.retrieval.dense --model models/v2/biencoder_judged_i_s0_x --name dense_ft_x_s0 --splits train val \
+        && SHOPSEARCH_STAGE=v2 python -m shopsearch.retrieval.fusion --runs bm25 dense_ft_x_s0 --name hybrid_ft_x_s0 --splits train val >> logs/v2_ret_x.log 2>&1 ;;
+    teacher_x_train) : > logs/v2_teacher_x_train.log; SHOPSEARCH_STAGE=v2 run_watched logs/v2_teacher_x_train.log python -m shopsearch.ranking.teacher train --name teacher_x --extra-stage1 ;;
+    teacher_x_score) : > logs/v2_teacher_x_score.log; SHOPSEARCH_STAGE=v2 run_watched logs/v2_teacher_x_score.log python -m shopsearch.ranking.teacher score --name teacher_x --splits val train extra ;;
+    student_x_train) : > logs/v2_student_x_train.log; SHOPSEARCH_STAGE=v2 run_watched logs/v2_student_x_train.log python -m shopsearch.ranking.student train --teacher teacher_x --extra --seeds ${SEEDS:-0} ;;
+    student_x_score) : > logs/v2_student_x_score.log; SHOPSEARCH_STAGE=v2 run_watched logs/v2_student_x_score.log python -m shopsearch.ranking.student score --seeds ${SEEDS:-0} --splits val train ;;
+    crossfit_x)
+      : > logs/v2_crossfit_x.log
+      for f in A B; do
+        SHOPSEARCH_STAGE=v2 run_watched logs/v2_crossfit_x.log python -m shopsearch.retrieval.finetune --variant judged_i --seed 0 --fold $f --extra \
+          && SHOPSEARCH_STAGE=v2 run_watched logs/v2_crossfit_x.log python -m shopsearch.retrieval.dense --model models/v2/biencoder_judged_i_s0_fold${f}_x --name dense_ft_x_s0_fold$f --splits train
+      done ;;
     *) log "unknown step $step"; continue ;;
   esac
   log "end $step exit=$?"

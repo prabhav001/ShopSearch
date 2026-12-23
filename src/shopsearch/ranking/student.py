@@ -91,8 +91,34 @@ def make_loss(device: str = DEFAULT_DEVICE):
     return loss_fn
 
 
-def training_rows(locale: str) -> pl.DataFrame:
-    teacher = pl.read_parquet(runs_dir(locale) / "teacher_train.parquet")
+EXTRA_UNJUDGED_PER_QUERY = 8  # v2: unjudged teacher-scored candidates kept per extra query
+
+
+def extra_rows(locale: str, teacher_name: str, seed: int = 0) -> pl.DataFrame:
+    """v2 item 1: teacher-scored rows of the extra train queries: every judged pair plus up to
+    EXTRA_UNJUDGED_PER_QUERY random unjudged BM25 candidates per query."""
+    from shopsearch.data_large import load_extra
+
+    _, xr = load_extra(locale)
+    t = pl.read_parquet(runs_dir(locale) / f"{teacher_name}_extra.parquet")
+    t = t.join(
+        xr.select("query_id", "product_id", "esci_label"), on=["query_id", "product_id"], how="left"
+    )
+    judged = t.filter(pl.col("esci_label").is_not_null())
+    unj = t.filter(pl.col("esci_label").is_null())
+    rng = np.random.default_rng(seed)
+    unj = (
+        unj.with_columns(pl.Series("r", rng.random(unj.height)))
+        .sort("query_id", "r")
+        .with_columns(pl.int_range(pl.len()).over("query_id").alias("i"))
+        .filter(pl.col("i") < EXTRA_UNJUDGED_PER_QUERY)
+        .drop("r", "i")
+    )
+    return pl.concat([judged, unj])
+
+
+def training_rows(locale: str, teacher_name: str = "teacher") -> pl.DataFrame:
+    teacher = pl.read_parquet(runs_dir(locale) / f"{teacher_name}_train.parquet")
     _, qrels = load_split("train", locale)
     held = stack_slice_ids(locale)
     teacher = teacher.filter(~pl.col("query_id").is_in(list(held)))
@@ -103,19 +129,40 @@ def training_rows(locale: str) -> pl.DataFrame:
     )
 
 
-def cmd_train(seeds: list[int], locale: str) -> None:
+def cmd_train(
+    seeds: list[int], locale: str, teacher_name: str = "teacher", extra: bool = False
+) -> None:
+    """extra (v2 item 1, D30): stage 1 = reduced + extra rows, stage 2 = reduced rows only."""
     queries, _ = load_split("train", locale)
-    data = PairData(queries, load_corpus(locale))
-    rows = training_rows(locale)
+    rows = training_rows(locale, teacher_name)
+    if extra:
+        from shopsearch.data_large import load_extra, training_products
+
+        xq, _ = load_extra(locale)
+        queries = pl.concat([queries.select("query_id", "query"), xq.select("query_id", "query")])
+        products = training_products(locale)
+    else:
+        products = load_corpus(locale)
+    data = PairData(queries, products)
     print(f"{rows.height:,} rows, {rows['esci_label'].is_not_null().sum():,} judged")
     tok = load_tokenizer(BASE)
     for seed in seeds:
         torch.manual_seed(seed)
         model = PairModel(BASE, ("cls", "kd"))
+        stages = {}
+        if extra:
+            xrows = extra_rows(locale, teacher_name, seed)
+            rows1 = pl.concat([rows.select(xrows.columns), xrows])
+            print(f"stage 1: {rows1.height:,} rows ({xrows.height:,} extra)", flush=True)
+            stages["stage1"] = train_model(
+                model, tok, data, rows1, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=1.0,
+                seed=seed, loss_fn=make_loss(),
+            )  # fmt: skip
         info = train_model(
             model, tok, data, rows, max_len=MAX_LEN, batch_size=BATCH, lr=LR, epochs=EPOCHS,
             seed=seed, loss_fn=make_loss(),
         )  # fmt: skip
+        info = {**info, "teacher": teacher_name, "extra": extra, "stages": stages}
         model.save(
             student_dir(seed),
             {
@@ -128,7 +175,7 @@ def cmd_train(seeds: list[int], locale: str) -> None:
                 **info,
             },
         )
-        print("saved student", seed, info)
+        print("saved student", seed, info, flush=True)
 
 
 def cmd_score(seeds: list[int], split: str, locale: str, allow_test: bool = False) -> None:
@@ -155,9 +202,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p.add_argument("--splits", nargs="+", default=["val"])
     p.add_argument("--locale", default="us")
+    p.add_argument("--teacher", default="teacher", help="teacher run name (v2: teacher_x)")
+    p.add_argument(
+        "--extra", action="store_true", help="v2 item 1: stage 1 on reduced + extra rows"
+    )
     args = p.parse_args(argv)
     if args.cmd == "train":
-        cmd_train(args.seeds, args.locale)
+        cmd_train(args.seeds, args.locale, args.teacher, args.extra)
     else:
         for s in args.splits:
             cmd_score(args.seeds, s, args.locale, allow_test=s == "test")

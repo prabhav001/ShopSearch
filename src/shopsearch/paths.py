@@ -24,5 +24,15 @@ def processed_dir(locale: str = "us") -> Path:
     return data_dir() / "processed" / locale
 
 
+def stage() -> str:
+    """Experiment stage: "" for version 1, e.g. "v2" for version 2 (env SHOPSEARCH_STAGE).
+
+    Runs, models and result tables of a stage live in their own folders, so a later stage never
+    overwrites an earlier one; data and indexes are shared (index names carry their own version)."""
+    return os.environ.get("SHOPSEARCH_STAGE", "")
+
+
 def results_dir() -> Path:
-    return REPO_ROOT / "results"
+    d = REPO_ROOT / "results" / stage() if stage() else REPO_ROOT / "results"
+    d.mkdir(parents=True, exist_ok=True)
+    return d

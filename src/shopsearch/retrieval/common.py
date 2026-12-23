@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from shopsearch.paths import REPO_ROOT, processed_dir
+from shopsearch.paths import REPO_ROOT, processed_dir, stage
 
 
 def runs_dir(locale: str = "us") -> Path:
-    d = REPO_ROOT / "runs" / locale
+    d = REPO_ROOT / "runs" / (f"{locale}_{stage()}" if stage() else locale)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -27,7 +27,7 @@ def indexes_dir(locale: str = "us") -> Path:
 
 
 def models_dir() -> Path:
-    d = REPO_ROOT / "models"
+    d = REPO_ROOT / "models" / stage() if stage() else REPO_ROOT / "models"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
