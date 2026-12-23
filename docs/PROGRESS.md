@@ -130,10 +130,11 @@ README rewritten to the guide's checklist.
   own GPU job, intermittently at up to 99% utilization and ~18-22 GB of VRAM. It was left alone
   (not this project's to stop). GPU steps are 2-6x slower than on an idle 4090 and only about
   5-10 GB is usable. Wall-clock times in this log are on the shared GPU.
-- **GitHub push (2026-12-22, still open at the end of the session):** git has no stored credentials for github.com in this session and
-  the `gh` tokens for both accounts are invalid. Commits are made locally with author
-  `prabhav001`. To unblock: in a terminal run `gh auth login -h github.com` (account
-  prabhav001), then `gh auth setup-git`; after that `git push` works.
+- **GitHub push: resolved 2026-12-23.** The session had no GitHub credentials; signed in as
+  prabhav001 with the GitHub CLI device flow (`gh auth login --web`, approved in a browser),
+  added the `workflow` scope (`gh auth refresh -s workflow`, needed to push the CI file) and set
+  git to use it (`gh auth setup-git`). The token is stored in plain text in the GitHub CLI's
+  hosts.yml because Windows Credential Manager is not reachable from the session.
 
 ## Decision log
 
