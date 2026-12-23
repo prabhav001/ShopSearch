@@ -35,7 +35,7 @@ The same table, with a status dropdown, is in the build guide.
 | 3 | LLM judge for unjudged top-10 products, validated on human labels, bias-corrected | 3, 7 | judge-human agreement reported; judged nDCG beside the lower bound | |
 | 4 | Stronger teacher (DeBERTa-v3-large + label smoothing, AWP, OOF self-distillation, ensemble; or Qwen3-Reranker) | 3 | teacher Task 1 nDCG up on val | |
 | 5 | Student distilled on all top-100 candidates with a listwise/margin loss; 5-fold OOF students; a stacker on the cascade's top 20 (LambdaMART + student + ranks + query type), band chosen by uncertainty (AMLC 2026 winners' design) | 3 | student and stack up on val; stack seed spread narrower | |
-| 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | |
+| 6 | LambdaMART context features (candidate-list statistics, rivals, negation-aware overlap) | 3 | funnel up on val; negation slice above retrieval order | accepted on v1 features (+0.0072 funnel, D33); negation slice barely moved |
 | 7 | Retriever hard negatives mined + false negatives filtered (teacher / NV-Retriever 95%); Qwen3-Embedding-0.6B | 2 | fine-tuned Recall@100 up on val | |
 | 8 | Assistant on a capable model, extractive JSON answers, entailment check, prompts tuned on val | 6 | false abstention and unsupported-claim rates down on val | |
 | 9 | ONNX INT8 student on CPU, GPU batching, 3 seeds for bi-encoder and teacher, per-user click propensity | 3, 4, 5 | CPU cascade latency and seed intervals reported | |
@@ -337,6 +337,19 @@ Each entry: what was decided, why, and what would change the decision.
   negatives instead would learn judged-likeness (the D13 trap) and inflate Recall on judged E
   without better relevance. Next: label a sample of pool candidates with the v2 teacher and
   train the filter on those labels (distillation), evaluated on val Recall@100 as here.
+
+- **D33 (v2 item 6) Context features accepted.** LambdaMART with 15 context features
+  (candidate-list gaps and z-scores, negation, brand rivals; `ranking.context`), cross-fitted
+  v1 features, 3 seeds, val: funnel nDCG@10 0.4054 -> 0.4126 (+0.0072 [0.0041, 0.0103],
+  p = 0.0001), Task 1 0.8594 -> 0.8634 (+0.0041 [0.0023, 0.0058], p = 0.0001). The gap of a
+  product's dense score to the query's best candidate is now the top feature (43% of gain).
+  The negation slice (188 val queries) moved only 0.2766 -> 0.2815: the negation features
+  alone do not fix negations; the cross-encoders still do that better. Measured on v1 features
+  (item 6 is independent of item 1); to be re-applied to the v2 features.
+- **D34 (v2 item 1) Two-stage teacher with the extra data accepted.** Val Task 1 nDCG 0.8744
+  -> 0.8790 (+0.0046 [0.0010, 0.0080], p = 0.011); funnel nDCG@10 0.4122 -> 0.4129 on each
+  version's own candidates. Stage 1 (1.35M judged pairs) took 1 h 05 min, stage 2 20 min on the
+  free 4090.
 
 ## Results so far (validation, 2,089 queries, corpus 482,105 products)
 

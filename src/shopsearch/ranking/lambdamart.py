@@ -107,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--locale", default="us")
     p.add_argument("--extra", nargs="*", default=[], help="extra feature columns (e.g. student)")
     p.add_argument("--name", default=None)
+    p.add_argument("--context", action="store_true", help="v2 item 6: add context features")
     p.add_argument(
         "--train-features",
         default="train",
@@ -134,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"stack: {train['query_id'].n_unique():,} train queries (stack slice), student seed {seed0}"
         )
+    if args.context:
+        from shopsearch.ranking.context import CONTEXT_FEATURES, add_context
+
+        train = add_context(train, "train", args.locale)
+        val = add_context(val, "val", args.locale)
+        args.extra = args.extra + CONTEXT_FEATURES
     _, qrels = load_split("val", args.locale)
 
     base = per_query(val.with_columns((-pl.col("rank_rrf")).cast(pl.Float64).alias("score")), qrels)
